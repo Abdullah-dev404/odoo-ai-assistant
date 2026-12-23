@@ -2,10 +2,12 @@
 
 import os
 from collections.abc import AsyncIterator
+from datetime import date
 from decimal import Decimal
 
 import pytest
 
+from app.services.accounting_service import AccountingService
 from app.services.connection_service import check_connection
 from app.services.errors import (
     OdooAuthenticationError,
@@ -103,3 +105,49 @@ async def test_read_only_key_reads_but_cannot_write() -> None:
             await c.call("account.move", "create", vals_list=[{"move_type": "entry"}])
     async with live() as c:
         assert await c.call("account.move", "search_count", domain=[]) == before
+
+
+async def test_account_balances_match_the_sum_of_their_lines(client: OdooClient) -> None:
+    """Checks every account the slow way: read each line and add it up here."""
+    service = AccountingService(client)
+    companies = await client.call("res.company", "search_read", domain=[], fields=["name"])
+    company = companies[0]["id"]
+    chart = await service.get_chart_of_accounts(company_id=company, limit=500)
+    assert not chart.truncated
+    lines = await client.call(
+        "account.move.line",
+        "search_read",
+        domain=[["parent_state", "=", "posted"], ["company_id", "=", company]],
+        fields=["account_id", "debit", "credit", "date"],
+    )
+    used = {row["account_id"][0] for row in lines}
+    start, end = date(2026, 12, 1), date(2026, 12, 31)
+    checked = 0
+    for account in chart.accounts:
+        if account.id not in used:
+            continue
+        mine = [row for row in lines if row["account_id"][0] == account.id]
+        restarts = account.account_type.startswith(("income", "expense", "equity_unaffected"))
+        result = await service.get_account_balance(
+            account_id=account.id, date_from=start, date_to=end, company_id=company
+        )
+        since = "2026-01-01" if restarts else "0000"
+        before = [r for r in mine if since <= r["date"] < start.isoformat()]
+        during = [r for r in mine if start.isoformat() <= r["date"] <= end.isoformat()]
+        assert result.opening_balance == sum((r["debit"] - r["credit"] for r in before), Decimal())
+        assert result.total_debit == sum((r["debit"] for r in during), Decimal())
+        assert result.total_credit == sum((r["credit"] for r in during), Decimal())
+        checked += 1
+    assert checked > 5
+
+
+async def test_account_search_by_code_and_name(client: OdooClient) -> None:
+    service = AccountingService(client)
+    company = (await client.call("res.company", "search_read", domain=[], fields=["name"]))[0]["id"]
+    everything = await service.get_chart_of_accounts(company_id=company, limit=500)
+    sample = everything.accounts[0]
+    for text in (sample.code, sample.name):
+        found = await service.get_chart_of_accounts(company_id=company, search=text)
+        assert sample in found.accounts
+        assert found.total_matching < everything.total_matching
+    assert not (await service.get_chart_of_accounts(company_id=company, search="%")).accounts

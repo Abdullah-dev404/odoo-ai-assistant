@@ -3,8 +3,8 @@
 A personal chatbot for Odoo Accounting. Target: Odoo 20 on Odoo Online, through the JSON-2 API.
 See [docs/architecture.md](docs/architecture.md) for the design.
 
-**Status:** Phases 1-3 of 10 are done (architecture, configuration, Odoo connection). There is no
-chat interface yet, and the Odoo client can only read.
+**Status:** Phases 1-4 of 10 are done (architecture, configuration, Odoo connection, MCP server).
+There is no chat interface yet, and nothing can write to Odoo.
 
 ## 1. Prepare Odoo
 
@@ -37,7 +37,22 @@ python3.12 -m venv .venv
 
 This prints the Odoo version, companies, access rights and any warnings. It changes nothing.
 
-Run the API (only `/health` exists so far):
+Run the MCP server. It needs `MCP_SERVICE_TOKEN` in `.env` (`openssl rand -hex 32`). Keep it on a
+private network; it must never be reachable from the internet.
+
+```bash
+.venv/bin/uvicorn --factory app.mcp.server:create_mcp_app --port 8100
+```
+
+In a second terminal, call it as the chatbot will:
+
+```bash
+.venv/bin/python -m app.mcp.try_tool                                          # list the tools
+.venv/bin/python -m app.mcp.try_tool get_chart_of_accounts '{"search": "bank"}'
+.venv/bin/python -m app.mcp.try_tool get_account_balance '{"account_code": "101401"}'
+```
+
+Run the web backend (only `/health` exists so far):
 
 ```bash
 .venv/bin/uvicorn --factory app.main:create_app

@@ -5,7 +5,7 @@ import sys
 
 from pydantic import ValidationError
 
-from app.config import get_settings
+from app.config import OdooSettings
 from app.schemas.connection import ConnectionReport
 from app.services.connection_service import check_connection
 from app.services.errors import OdooError
@@ -13,7 +13,7 @@ from app.services.odoo_client import OdooClient
 
 
 async def _run() -> ConnectionReport:
-    settings = get_settings()
+    settings = OdooSettings()
     async with OdooClient(settings) as client:
         return await check_connection(client, key_expires_on=settings.odoo_api_key_expires_on)
 

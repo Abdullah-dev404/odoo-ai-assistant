@@ -15,6 +15,11 @@ React UI --> FastAPI (login, roles, rate limits, history, audit log)
   AI never sees.
 - **Allowlist.** `app/services/odoo_policy.py` lists every model and method that may be called.
   Anything else is refused before a request is made.
+- **One process holds the Odoo key.** Only the MCP server has it. It accepts requests only with the
+  shared service token, and the web backend runs without Odoo credentials.
+- **Unknown tool arguments are errors.** The MCP SDK drops them silently, which could turn a
+  filtered question into an unfiltered total.
+- **Never guess.** With several companies, a tool asks which one instead of choosing.
 - **Writes are never retried.** Each JSON-2 call is its own transaction. If the answer is lost,
   `OdooUnknownOutcomeError` tells the caller to look for the record first.
 - **Exact amounts.** Decimal numbers from Odoo are parsed to `Decimal`, never `float`. The AI
@@ -28,6 +33,10 @@ React UI --> FastAPI (login, roles, rate limits, history, audit log)
   errors arrive as status 500.
 - A write with a read-only key fails with `psycopg2.errors.ReadOnlySqlTransaction` (500).
 - API key lifetime is the largest `api_key_duration` of the user's groups, or 1 day if none is set.
+
+- Sums over no lines come back as `false`, not 0.
+- Income and expense accounts restart each fiscal year, so their opening balance counts only from
+  the start of the fiscal year. Other accounts carry their whole history.
 
 ## Still to verify on Odoo Online
 

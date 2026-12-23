@@ -16,7 +16,7 @@ from typing import Any, Self
 
 import httpx
 
-from app.config import Settings
+from app.config import OdooSettings
 from app.services import odoo_policy
 from app.services.errors import (
     OdooAuthenticationError,
@@ -43,7 +43,7 @@ NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
 class OdooClient:
     def __init__(
         self,
-        settings: Settings,
+        settings: OdooSettings,
         *,
         policy: Policy = DEFAULT_POLICY,
         transport: httpx.AsyncBaseTransport | None = None,

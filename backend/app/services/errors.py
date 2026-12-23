@@ -63,3 +63,10 @@ class OperationNotAllowedError(OdooError):
 
     code = "operation_not_allowed"
     default_message = "This operation is not supported by the assistant."
+
+
+class InvalidRequestError(OdooError):
+    """The request is incomplete, ambiguous or contradictory; the message says what to fix."""
+
+    code = "invalid_request"
+    default_message = "The request is not valid."
