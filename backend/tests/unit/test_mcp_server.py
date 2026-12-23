@@ -13,6 +13,35 @@ from tests.unit.fake_odoo import fake_odoo, line
 
 TOKEN = "t" * 32
 
+READ_TOOLS = {
+    "get_chart_of_accounts",
+    "get_account_balance",
+    "get_debit_credit_summary",
+    "get_trial_balance",
+    "get_profit_and_loss",
+    "get_balance_sheet",
+    "get_cash_balance",
+    "get_bank_balance",
+    "get_customer_balances",
+    "get_vendor_balances",
+    "get_journal_entries",
+    "get_general_ledger",
+    "get_account_transactions",
+    "get_expense_summary",
+    "get_customer_invoices",
+    "get_vendor_bills",
+    "get_overdue_invoices",
+    "get_unpaid_invoices",
+    "get_invoice_details",
+    "get_customer_payments",
+    "get_vendor_payments",
+    "get_payment_status",
+    "get_journal_entry",
+    "get_unposted_journal_entries",
+    "get_unreconciled_transactions",
+    "get_reconciliation_status",
+}
+
 
 async def call(odoo: OdooClient, tool: str, arguments: dict[str, Any]) -> Any:
     async with odoo, Client(build_server(odoo)) as client:
@@ -22,7 +51,7 @@ async def call(odoo: OdooClient, tool: str, arguments: dict[str, Any]) -> Any:
 async def test_registered_tools_are_described_read_only_and_strict() -> None:
     async with fake_odoo([]) as odoo, Client(build_server(odoo)) as client:
         tools = (await client.list_tools()).tools
-    assert {tool.name for tool in tools} == {"get_chart_of_accounts", "get_account_balance"}
+    assert {tool.name for tool in tools} == READ_TOOLS
     for tool in tools:
         assert tool.description
         assert tool.annotations and tool.annotations.read_only_hint

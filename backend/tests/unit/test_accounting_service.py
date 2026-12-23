@@ -3,9 +3,10 @@ from decimal import Decimal
 
 import pytest
 
-from app.services.accounting_service import AccountingService, fiscal_year_start
+from app.services.accounting_service import AccountingService
+from app.services.base import fiscal_year_start
 from app.services.errors import InvalidRequestError, OdooNotFoundError
-from tests.unit.fake_odoo import CASH, PKR, RENT, fake_odoo, line
+from tests.unit.fake_odoo import CASH, MAIN, RENT, fake_odoo, line
 
 DECEMBER = {"date_from": date(2026, 12, 1), "date_to": date(2026, 12, 31)}
 
@@ -35,7 +36,7 @@ async def test_balance_sheet_account_carries_its_whole_history() -> None:
         line(CASH["id"], "2027-01-01", debit="999"),
         line(CASH["id"], "2026-12-10", debit="777", parent_state="draft"),
         line(CASH["id"], "2026-12-10", debit="888", parent_state="cancel"),
-        line(CASH["id"], "2026-12-10", debit="666", company_id=2),
+        line(CASH["id"], "2026-12-10", debit="666", company_id=[2, "Other"]),
         line(RENT["id"], "2026-12-10", debit="555"),
     ]
     async with fake_odoo(lines) as odoo:
@@ -99,7 +100,7 @@ async def test_bad_requests_are_refused() -> None:
 
 
 async def test_several_companies_are_never_guessed() -> None:
-    async with fake_odoo([], [PKR, PKR | {"id": 2, "name": "Second Co"}]) as odoo:
+    async with fake_odoo([], [MAIN, MAIN | {"id": 2, "name": "Second Co"}]) as odoo:
         service = AccountingService(odoo)
         with pytest.raises(InvalidRequestError, match=r"Second Co \(company_id 2\)"):
             await service.get_account_balance(account_id=10)

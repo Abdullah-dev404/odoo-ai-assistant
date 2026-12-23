@@ -3,7 +3,8 @@
 A personal chatbot for Odoo Accounting. Target: Odoo 20 on Odoo Online, through the JSON-2 API.
 See [docs/architecture.md](docs/architecture.md) for the design.
 
-**Status:** Phases 1-4 of 10 are done (architecture, configuration, Odoo connection, MCP server).
+**Status:** Phases 1-5 of 10 are done (architecture, configuration, Odoo connection, MCP server,
+read-only accounting tools). There is no chat yet; tools are called with `try_tool`.
 There is no chat interface yet, and nothing can write to Odoo.
 
 ## 1. Prepare Odoo
@@ -50,6 +51,8 @@ In a second terminal, call it as the chatbot will:
 .venv/bin/python -m app.mcp.try_tool                                          # list the tools
 .venv/bin/python -m app.mcp.try_tool get_chart_of_accounts '{"search": "bank"}'
 .venv/bin/python -m app.mcp.try_tool get_account_balance '{"account_code": "101401"}'
+.venv/bin/python -m app.mcp.try_tool get_trial_balance '{"date_from": "2026-12-01"}'
+.venv/bin/python -m app.mcp.try_tool get_unpaid_invoices '{"kind": "vendor", "min_total": 50000}'
 ```
 
 Run the web backend (only `/health` exists so far):

@@ -35,6 +35,7 @@ DEFAULT_POLICY: Policy = {
     "account.move": _READ,
     "account.move.line": _READ,
     "account.payment": _READ,
+    "account.bank.statement.line": _READ,
 }
 
 ALLOWED_CONTEXT_KEYS = frozenset({"lang", "tz", "allowed_company_ids", "active_test"})

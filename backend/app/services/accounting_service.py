@@ -1,68 +1,89 @@
-"""Read-only accounting queries. Odoo sums the lines; this module only combines the totals."""
+"""Account balances and movements. Odoo sums the lines; Python only combines the totals."""
 
-from calendar import monthrange
-from collections.abc import Sequence
-from datetime import date, datetime, timedelta
+import asyncio
+from datetime import date
 from decimal import Decimal
-from typing import Any
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from typing import Literal
 
 from app.schemas.accounting import (
     Account,
     AccountBalance,
     ChartOfAccounts,
-    Company,
-    ReportScope,
+    LiquidityBalance,
+    LiquidityRow,
+    MovementRow,
+    MovementSummary,
+    PartnerBalance,
+    PartnerBalances,
 )
-from app.services.errors import InvalidRequestError, OdooNotFoundError
-from app.services.odoo_client import OdooClient
+from app.services.base import (
+    RESTARTING_TYPES,
+    CompanyContext,
+    Domain,
+    OdooQueries,
+    Row,
+    date_domain,
+    escape_like,
+    states,
+    total,
+)
+from app.services.errors import InvalidRequestError
 
-Domain = list[Any]
+LINE = "account.move.line"
+SUMS = ("debit:sum", "credit:sum", "__count")
+ACCOUNT_FIELDS = ("code", "name", "account_type")
+EXPENSE_TYPES = ("expense", "expense_other", "expense_depreciation", "expense_direct_cost")
+
+ACCOUNT_TYPE_NAMES = {
+    "asset_receivable": "Receivable",
+    "asset_cash": "Bank and Cash",
+    "asset_current": "Current Assets",
+    "asset_non_current": "Non-current Assets",
+    "asset_prepayments": "Prepayments",
+    "asset_fixed": "Fixed Assets",
+    "liability_payable": "Payable",
+    "liability_credit_card": "Credit Card",
+    "liability_current": "Current Liabilities",
+    "liability_non_current": "Non-current Liabilities",
+    "equity": "Equity",
+    "equity_unaffected": "Current Year Earnings",
+    "equity_retained": "Retained Earnings",
+    "income": "Income",
+    "income_other": "Other Income",
+    "expense": "Expenses",
+    "expense_other": "Other Expenses",
+    "expense_depreciation": "Depreciation",
+    "expense_direct_cost": "Cost of Revenue",
+    "off_balance": "Off-Balance Sheet",
+}
+
+GroupBy = Literal["account", "account_type", "journal", "partner"]
+GROUP_FIELDS: dict[str, str] = {
+    "account": "account_id",
+    "account_type": "account_id.account_type",
+    "journal": "journal_id",
+    "partner": "partner_id",
+}
 
 
-def fiscal_year_start(day: date, last_month: int, last_day: int) -> date:
-    """First day of the fiscal year containing `day`, given the company's year end."""
-
-    def year_end(year: int) -> date:
-        month_length = monthrange(year, last_month)[1]
-        # Odoo treats a February 28 year end as the last day of February in leap years.
-        end = month_length if last_month == 2 and last_day == 28 else min(last_day, month_length)
-        return date(year, last_month, end)
-
-    end = year_end(day.year)
-    return (end if day > end else year_end(day.year - 1)) + timedelta(days=1)
+def account_info(row: Row) -> Account:
+    return Account(
+        id=row["id"],
+        code=row["code"] or "",
+        name=row["name"],
+        account_type=row["account_type"],
+    )
 
 
-class AccountingService:
-    def __init__(self, odoo: OdooClient) -> None:
-        self._odoo = odoo
+def ledger_domain(company: CompanyContext, include_draft: bool) -> Domain:
+    return [
+        ["company_id", "=", company.id],
+        ["parent_state", "in", states(include_draft)],
+        ["account_id", "!=", False],  # sections and notes are lines without an account
+    ]
 
-    async def _company(self, company_id: int | None) -> dict[str, Any]:
-        """The requested company, or the only one. Never guesses between several."""
-        companies = await self._odoo.call(
-            "res.company",
-            "search_read",
-            domain=[],
-            fields=["name", "currency_id", "fiscalyear_last_month", "fiscalyear_last_day"],
-            order="id",
-        )
-        if company_id is None and len(companies) == 1:
-            return dict(companies[0])
-        for company in companies:
-            if company["id"] == company_id:
-                return dict(company)
-        choices = ", ".join(f"{c['name']} (company_id {c['id']})" for c in companies)
-        problem = "Several companies are available" if company_id is None else "Unknown company_id"
-        raise InvalidRequestError(f"{problem}. Choose one of: {choices}.")
 
-    async def _today(self) -> date:
-        """Today in the Odoo user's time zone, which can differ from the server's date."""
-        name = (await self._odoo.call("res.users", "context_get")).get("tz") or "UTC"
-        try:
-            return datetime.now(ZoneInfo(name)).date()
-        except ZoneInfoNotFoundError:
-            return datetime.now(ZoneInfo("UTC")).date()
-
+class AccountingService(OdooQueries):
     async def get_chart_of_accounts(
         self,
         *,
@@ -71,35 +92,41 @@ class AccountingService:
         account_type: str | None = None,
         limit: int = 200,
     ) -> ChartOfAccounts:
-        company = await self._company(company_id)
-        context = {"allowed_company_ids": [company["id"]]}
-        domain: Domain = [["company_ids", "in", [company["id"]]]]
+        company = await self.company(company_id)
+        domain: Domain = [["company_ids", "in", [company.id]], ["active", "=", True]]
         if account_type:
             domain.append(["account_type", "=", account_type])
         if search:
-            domain += [
-                "|",
-                ["code", "=like", f"{_escape_like(search)}%"],
-                ["name", "ilike", _escape_like(search)],
-            ]
-        rows = await self._odoo.call(
-            "account.account",
-            "search_read",
-            domain=domain,
-            fields=["code", "name", "account_type"],
-            order="code, id",
-            limit=limit,
-            context=context,
+            term = escape_like(search)
+            domain += ["|", ["code", "=like", f"{term}%"], ["name", "ilike", term]]
+        rows = await self.read(
+            company, "account.account", domain, ACCOUNT_FIELDS, order="code, id", limit=limit + 1
         )
-        total = await self._odoo.call(
-            "account.account", "search_count", domain=domain, context=context
-        )
+        matching = len(rows)
+        if matching > limit:
+            matching = await self.count(company, "account.account", domain)
         return ChartOfAccounts(
-            company=_company_info(company),
-            accounts=[_account_info(row) for row in rows],
-            total_matching=total,
-            truncated=total > len(rows),
+            company=company.info,
+            accounts=[account_info(row) for row in rows[:limit]],
+            total_matching=matching,
+            truncated=matching > limit,
         )
+
+    async def account(
+        self, company: CompanyContext, account_id: int | None, code: str | None
+    ) -> Account:
+        if (account_id is None) == (code is None):
+            raise InvalidRequestError("Give either account_id or account_code, not both.")
+        match = ["id", "=", account_id] if code is None else ["code", "=", code]
+        what = f"account with ID {account_id}" if code is None else f"account with code {code}"
+        row = await self.one(
+            company,
+            "account.account",
+            [match, ["company_ids", "in", [company.id]]],
+            ACCOUNT_FIELDS,
+            what,
+        )
+        return account_info(row)
 
     async def get_account_balance(
         self,
@@ -111,118 +138,227 @@ class AccountingService:
         company_id: int | None = None,
         include_draft: bool = False,
     ) -> AccountBalance:
-        if (account_id is None) == (account_code is None):
-            raise InvalidRequestError("Give either account_id or account_code, not both.")
-        company = await self._company(company_id)
-        account = await self._account(company["id"], account_id, account_code)
+        company = await self.company(company_id)
+        account = await self.account(company, account_id, account_code)
+        start, end = await self.period(company, date_from, date_to)
+        return await self.balance(company, account, start, end, include_draft)
 
-        year_end = int(company["fiscalyear_last_month"]), int(company["fiscalyear_last_day"])
-        date_to = date_to or await self._today()
-        date_from = date_from or fiscal_year_start(date_to, *year_end)
-        if date_from > date_to:
-            raise InvalidRequestError(f"date_from {date_from} is after date_to {date_to}.")
-
-        base: Domain = [
-            ["account_id", "=", account["id"]],
-            ["company_id", "=", company["id"]],
-            ["parent_state", "in", ["posted", "draft"] if include_draft else ["posted"]],
-        ]
-        opening: Domain = [*base, ["date", "<", date_from.isoformat()]]
-        year_start = fiscal_year_start(date_from, *year_end)
-        carries_forward = account["include_initial_balance"]
-        if not carries_forward:
-            opening.append(["date", ">=", year_start.isoformat()])
-        period: Domain = [
-            *base,
-            ["date", ">=", date_from.isoformat()],
-            ["date", "<=", date_to.isoformat()],
-        ]
-
-        rounding = await self._rounding(company["currency_id"][0])
-        opening_totals = await self._totals(opening, company["id"], rounding)
-        totals = await self._totals(period, company["id"], rounding)
-        net = totals["debit"] - totals["credit"]
-
+    async def balance(
+        self, company: CompanyContext, account: Account, start: date, end: date, include_draft: bool
+    ) -> AccountBalance:
+        base = [*ledger_domain(company, include_draft), ["account_id", "=", account.id]]
+        before = [*base, ["date", "<", start.isoformat()]]
         notes = []
-        if not carries_forward:
+        if account.account_type in RESTARTING_TYPES:
+            year_start = company.fiscal_year_start(start)
+            before.append(["date", ">=", year_start.isoformat()])
             notes.append(
-                "Income and expense accounts restart each fiscal year: the opening balance "
-                f"covers only entries from {year_start} up to the start of the period."
+                "This account restarts each fiscal year: the opening balance covers only "
+                f"entries from {year_start} up to the start of the period."
             )
+        (opening_row,), (row,) = await asyncio.gather(
+            self.group(company, LINE, before, SUMS),
+            self.group(company, LINE, [*base, *date_domain("date", start, end)], SUMS),
+        )
+        opening = company.money(opening_row["debit:sum"]) - company.money(opening_row["credit:sum"])
+        debit, credit = company.money(row["debit:sum"]), company.money(row["credit:sum"])
         return AccountBalance(
-            scope=ReportScope(
-                company=_company_info(company),
-                date_from=date_from,
-                date_to=date_to,
-                entries="posted and draft" if include_draft else "posted only",
-            ),
-            account=_account_info(account),
-            opening_balance=opening_totals["debit"] - opening_totals["credit"],
-            total_debit=totals["debit"],
-            total_credit=totals["credit"],
-            net_movement=net,
-            closing_balance=opening_totals["debit"] - opening_totals["credit"] + net,
-            line_count=totals["count"],
+            scope=company.scope(start, end, include_draft),
+            account=account,
+            opening_balance=opening,
+            total_debit=debit,
+            total_credit=credit,
+            net_movement=debit - credit,
+            closing_balance=opening + debit - credit,
+            line_count=row["__count"],
             notes=notes,
         )
 
-    async def _account(
-        self, company_id: int, account_id: int | None, code: str | None
-    ) -> dict[str, Any]:
-        match = ["id", "=", account_id] if code is None else ["code", "=", code]
-        rows: Sequence[dict[str, Any]] = await self._odoo.call(
-            "account.account",
-            "search_read",
-            domain=[match, ["company_ids", "in", [company_id]]],
-            fields=["code", "name", "account_type", "include_initial_balance"],
-            context={"allowed_company_ids": [company_id], "active_test": False},
-        )
-        if len(rows) != 1:
-            wanted = f"ID {account_id}" if code is None else f"code {code}"
-            found = "No account" if not rows else "More than one account"
-            raise OdooNotFoundError(f"{found} with {wanted} exists in this company.")
-        return rows[0]
+    async def get_movements(
+        self,
+        *,
+        group_by: GroupBy = "account",
+        date_from: date | None = None,
+        date_to: date | None = None,
+        company_id: int | None = None,
+        journal_id: int | None = None,
+        account_id: int | None = None,
+        account_code: str | None = None,
+        include_draft: bool = False,
+        limit: int = 100,
+        expenses_only: bool = False,
+    ) -> MovementSummary:
+        company = await self.company(company_id)
+        start, end = await self.period(company, date_from, date_to)
+        domain = [
+            *ledger_domain(company, include_draft),
+            *date_domain("date", start, end),
+            *await self.journal_domain(company, journal_id),
+        ]
+        if account_id is not None or account_code is not None:
+            account = await self.account(company, account_id, account_code)
+            domain.append(["account_id", "=", account.id])
+        if expenses_only:
+            domain.append(["account_id.account_type", "in", list(EXPENSE_TYPES)])
 
-    async def _rounding(self, currency_id: int) -> Decimal:
-        rows = await self._odoo.call(
-            "res.currency",
-            "search_read",
-            domain=[["id", "=", currency_id]],
-            fields=["decimal_places"],
-            context={"active_test": False},
-        )
-        return Decimal(1).scaleb(-int(rows[0]["decimal_places"]))
-
-    async def _totals(self, domain: Domain, company_id: int, rounding: Decimal) -> dict[str, Any]:
-        row = (
-            await self._odoo.call(
-                "account.move.line",
-                "formatted_read_group",
-                domain=domain,
-                aggregates=["debit:sum", "credit:sum", "__count"],
-                context={"allowed_company_ids": [company_id]},
+        field = GROUP_FIELDS[group_by]
+        rows = []
+        for group in await self.group(company, LINE, domain, SUMS, [field]):
+            key = group[field]
+            if isinstance(key, list):
+                key_id, name = key
+            elif key:
+                key_id, name = key, ACCOUNT_TYPE_NAMES.get(key, key)
+            else:
+                key_id, name = None, f"No {group_by}"
+            debit, credit = company.money(group["debit:sum"]), company.money(group["credit:sum"])
+            rows.append(
+                MovementRow(
+                    id=key_id,
+                    name=name,
+                    debit=debit,
+                    credit=credit,
+                    net=debit - credit,
+                    line_count=group["__count"],
+                )
             )
-        )[0]
-        # Odoo answers `false`, not 0, when there are no lines to sum.
-        return {
-            "debit": Decimal(row["debit:sum"] or 0).quantize(rounding),
-            "credit": Decimal(row["credit:sum"] or 0).quantize(rounding),
-            "count": row["__count"],
-        }
+        if expenses_only:
+            rows.sort(key=lambda r: r.net, reverse=True)
+        debit, credit = total(r.debit for r in rows), total(r.credit for r in rows)
+        return MovementSummary(
+            scope=company.scope(start, end, include_draft),
+            grouped_by=group_by,
+            rows=rows[:limit],
+            total_debit=company.money(debit),
+            total_credit=company.money(credit),
+            net_movement=company.money(debit - credit),
+            truncated=len(rows) > limit,
+            notes=["The net movement is the expense for the period, after refunds."]
+            if expenses_only
+            else ["Movements of the period only; opening balances are not included."],
+        )
 
+    async def get_liquidity(
+        self,
+        *,
+        kind: Literal["cash", "bank"],
+        date_to: date | None = None,
+        company_id: int | None = None,
+        include_draft: bool = False,
+    ) -> LiquidityBalance:
+        company = await self.company(company_id)
+        as_of = date_to or await self.today()
+        journals = await self.read(
+            company,
+            "account.journal",
+            [["type", "in", ["cash", "bank"]], ["company_id", "=", company.id]],
+            ["name", "type", "default_account_id"],
+        )
+        names: dict[int, list[str]] = {}
+        for journal in journals:
+            if journal["type"] == kind and journal["default_account_id"]:
+                names.setdefault(journal["default_account_id"][0], []).append(journal["name"])
+        linked = {j["default_account_id"][0] for j in journals if j["default_account_id"]}
 
-def _escape_like(text: str) -> str:
-    return text.replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_")
+        accounts, sums = await asyncio.gather(
+            self.read(
+                company,
+                "account.account",
+                [
+                    ["company_ids", "in", [company.id]],
+                    "|",
+                    ["id", "in", sorted(names)],
+                    ["account_type", "=", "asset_cash"],
+                ],
+                ACCOUNT_FIELDS,
+                order="code, id",
+            ),
+            self.group(
+                company,
+                LINE,
+                [
+                    *ledger_domain(company, include_draft),
+                    ["date", "<=", as_of.isoformat()],
+                    "|",
+                    ["account_id", "in", sorted(names)],
+                    ["account_id.account_type", "=", "asset_cash"],
+                ],
+                ["balance:sum", "amount_currency:sum"],
+                ["account_id", "currency_id"],
+            ),
+        )
+        rows, notes = [], []
+        for record in accounts:
+            mine = [s for s in sums if s["account_id"][0] == record["id"]]
+            balance = total(company.money(s["balance:sum"]) for s in mine)
+            if record["id"] not in names:
+                if record["id"] not in linked and balance:
+                    notes.append(
+                        f"Not included: {record['code']} {record['name']} ({balance}), a Bank and "
+                        "Cash account that no cash or bank journal uses."
+                    )
+                continue
+            row = LiquidityRow(
+                account=account_info(record),
+                journals=names[record["id"]],
+                balance=company.money(balance),
+            )
+            # A foreign balance is meaningful only if the whole account is in that currency.
+            if len(mine) == 1 and mine[0]["currency_id"][0] != company.currency_id:
+                currency_id, row.foreign_currency = mine[0]["currency_id"]
+                row.foreign_balance = company.money(mine[0]["amount_currency:sum"], currency_id)
+            rows.append(row)
+        notes.append(
+            "This is the balance in the books. Payments not yet matched with a bank statement "
+            "can sit in outstanding accounts, so the bank's own figure may differ."
+            if kind == "bank"
+            else "This is the balance in the books, not a physical cash count."
+        )
+        return LiquidityBalance(
+            scope=company.scope(None, as_of, include_draft),
+            kind=kind,
+            rows=rows,
+            total=company.money(total(r.balance for r in rows)),
+            notes=notes,
+        )
 
-
-def _company_info(row: dict[str, Any]) -> Company:
-    return Company(id=row["id"], name=row["name"], currency=row["currency_id"][1])
-
-
-def _account_info(row: dict[str, Any]) -> Account:
-    return Account(
-        id=row["id"],
-        code=row["code"] or "",
-        name=row["name"],
-        account_type=row["account_type"],
-    )
+    async def get_partner_balances(
+        self,
+        *,
+        kind: Literal["receivable", "payable"],
+        date_to: date | None = None,
+        company_id: int | None = None,
+        limit: int = 50,
+    ) -> PartnerBalances:
+        company = await self.company(company_id)
+        as_of = date_to or await self.today()
+        account_type = "asset_receivable" if kind == "receivable" else "liability_payable"
+        sign = Decimal(1 if kind == "receivable" else -1)
+        groups = await self.group(
+            company,
+            LINE,
+            [
+                *ledger_domain(company, False),
+                ["date", "<=", as_of.isoformat()],
+                ["account_id.account_type", "=", account_type],
+            ],
+            ["balance:sum"],
+            ["partner_id"],
+        )
+        rows = [
+            PartnerBalance(
+                partner_id=g["partner_id"][0] if g["partner_id"] else None,
+                partner=g["partner_id"][1] if g["partner_id"] else "No partner",
+                balance=sign * company.money(g["balance:sum"]),
+            )
+            for g in groups
+        ]
+        rows = sorted((r for r in rows if r.balance), key=lambda r: r.balance, reverse=True)
+        return PartnerBalances(
+            scope=company.scope(None, as_of, False),
+            kind=kind,
+            rows=rows[:limit],
+            total=company.money(total(r.balance for r in rows)),
+            truncated=len(rows) > limit,
+            notes=["Net of payments, credit notes and advances recorded up to this date."],
+        )

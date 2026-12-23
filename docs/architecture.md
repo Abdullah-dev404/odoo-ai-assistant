@@ -42,3 +42,16 @@ React UI --> FastAPI (login, roles, rate limits, history, audit log)
 
 - That Enterprise's report engine (trial balance, P&L, balance sheet) can be called through JSON-2.
   The test server is Community, which does not include it.
+
+## How the reports are calculated
+
+- Odoo sums the ledger lines on its side; Python combines those totals as exact decimals.
+- Trial balance, profit and loss, and balance sheet use Odoo's account types and fiscal year end.
+  They are labelled as calculated by the assistant: customised Enterprise layouts are not reflected.
+- Profit of earlier years that was never moved to equity is shown on its own line, as in Odoo.
+- Trial balance and balance sheet check themselves. If they do not balance (for example because a
+  record rule hides entries from the integration user), the result says so instead of hiding it.
+- "How much do customers owe us" reads the receivable accounts, not the invoice list, so credit notes
+  and advance payments count.
+- Invoice amount filters and totals use company currency; each document also shows its own currency.
+- Invoices with instalments count as overdue only after their last due date.

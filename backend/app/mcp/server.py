@@ -15,15 +15,15 @@ from starlette.types import ASGIApp
 
 from app.config import McpSettings
 from app.mcp.registry import AccountingMCPServer
-from app.mcp.tools import accounting
+from app.mcp.tools import accounting, invoices, journals, payments, reconciliation
 from app.security.service_token import ServiceTokenMiddleware
-from app.services.accounting_service import AccountingService
 from app.services.odoo_client import OdooClient
 
 
 def build_server(odoo: OdooClient) -> MCPServer[Any]:
     server = AccountingMCPServer("odoo-accounting", title="Odoo Accounting")
-    accounting.register(server, AccountingService(odoo))
+    for tools in (accounting, invoices, payments, journals, reconciliation):
+        tools.register(server, odoo)
     return server
 
 
