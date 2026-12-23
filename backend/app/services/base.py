@@ -1,5 +1,6 @@
 """Shared rules for every accounting query: company, dates, currency, rounding and sums."""
 
+import asyncio
 from calendar import monthrange
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -8,7 +9,12 @@ from decimal import Decimal
 from typing import Any, Literal, cast
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from app.schemas.accounting import Company, ReportScope
+from app.schemas.accounting import (
+    AccountingContext,
+    Company,
+    CompanyPeriod,
+    ReportScope,
+)
 from app.services.errors import InvalidRequestError, OdooNotFoundError
 from app.services.odoo_client import OdooClient
 
@@ -28,17 +34,22 @@ PROFIT_AND_LOSS_TYPES = (
 RESTARTING_TYPES = (*PROFIT_AND_LOSS_TYPES, "equity_unaffected")
 
 
+def _year_end(year: int, last_month: int, last_day: int) -> date:
+    month_length = monthrange(year, last_month)[1]
+    # Odoo treats a February 28 year end as the last day of February in leap years.
+    end = month_length if last_month == 2 and last_day == 28 else min(last_day, month_length)
+    return date(year, last_month, end)
+
+
+def fiscal_year_end(day: date, last_month: int, last_day: int) -> date:
+    """Last day of the fiscal year containing `day`, given the company's year end."""
+    end = _year_end(day.year, last_month, last_day)
+    return end if day <= end else _year_end(day.year + 1, last_month, last_day)
+
+
 def fiscal_year_start(day: date, last_month: int, last_day: int) -> date:
-    """First day of the fiscal year containing `day`, given the company's year end."""
-
-    def year_end(year: int) -> date:
-        month_length = monthrange(year, last_month)[1]
-        # Odoo treats a February 28 year end as the last day of February in leap years.
-        end = month_length if last_month == 2 and last_day == 28 else min(last_day, month_length)
-        return date(year, last_month, end)
-
-    end = year_end(day.year)
-    return (end if day > end else year_end(day.year - 1)) + timedelta(days=1)
+    end = fiscal_year_end(day, last_month, last_day)
+    return _year_end(end.year - 1, last_month, last_day) + timedelta(days=1)
 
 
 def escape_like(text: str) -> str:
@@ -144,6 +155,23 @@ class OdooQueries:
             return datetime.now(ZoneInfo(name)).date()
         except ZoneInfoNotFoundError:
             return datetime.now(ZoneInfo("UTC")).date()
+
+    async def get_context(self) -> AccountingContext:
+        """What "today" and "this year" mean for each company."""
+        today = await self.today()
+        rows = await self._odoo.call("res.company", "search_read", domain=[], fields=["name"])
+        companies = await asyncio.gather(*(self.company(row["id"]) for row in rows))
+        return AccountingContext(
+            today=today,
+            companies=[
+                CompanyPeriod(
+                    company=company.info,
+                    fiscal_year_from=company.fiscal_year_start(today),
+                    fiscal_year_to=fiscal_year_end(today, company.last_month, company.last_day),
+                )
+                for company in companies
+            ],
+        )
 
     async def period(
         self, company: CompanyContext, date_from: date | None, date_to: date | None

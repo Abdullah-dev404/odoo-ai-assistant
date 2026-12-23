@@ -24,5 +24,10 @@ def _isolated_environment(monkeypatch: pytest.MonkeyPatch) -> None:
         "APP_ENV",
         "LOG_LEVEL",
         "MCP_SERVICE_TOKEN",
+        "AI_PROVIDER",
+        "ANTHROPIC_API_KEY",
+        "OPENAI_API_KEY",
+        "OPENAI_MODEL",
+        "DATABASE_URL",
     ):
         monkeypatch.delenv(name, raising=False)

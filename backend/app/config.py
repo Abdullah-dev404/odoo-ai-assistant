@@ -21,7 +21,10 @@ class AppSettings(BaseSettings):
 
     # hide_input_in_errors: a validation error must not echo a secret.
     model_config = SettingsConfigDict(
-        env_file=REPO_ROOT / ".env", extra="ignore", hide_input_in_errors=True
+        env_file=REPO_ROOT / ".env",
+        extra="ignore",
+        hide_input_in_errors=True,
+        env_ignore_empty=True,
     )
 
     app_env: Literal["development", "production"] = "development"
@@ -39,6 +42,36 @@ class McpClientSettings(AppSettings):
 
     mcp_url: str = "http://127.0.0.1:8100/mcp"
     mcp_service_token: SecretStr = Field(min_length=32)
+
+
+class AiSettings(McpClientSettings):
+    """Which AI answers. Accounting data needed for an answer is sent to this provider."""
+
+    ai_provider: Literal["claude", "openai"] = "claude"
+    anthropic_api_key: SecretStr | None = None
+    claude_model: str = "claude-opus-5-6"
+    claude_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
+    openai_api_key: SecretStr | None = None
+    openai_model: str | None = None  # no default: choose one your OpenAI account offers
+
+    @model_validator(mode="after")
+    def _provider_is_configured(self) -> Self:
+        if self.ai_provider == "claude" and not self.anthropic_api_key:
+            raise ValueError("ANTHROPIC_API_KEY is required when AI_PROVIDER=claude")
+        if self.ai_provider == "openai" and not (self.openai_api_key and self.openai_model):
+            raise ValueError("OPENAI_API_KEY and OPENAI_MODEL are required for AI_PROVIDER=openai")
+        return self
+
+
+class DatabaseSettings(AppSettings):
+    # Users and chat history. For PostgreSQL: postgresql+asyncpg://... (install asyncpg).
+    database_url: SecretStr = SecretStr(f"sqlite+aiosqlite:///{REPO_ROOT / 'data' / 'app.db'}")
+
+
+class WebSettings(AiSettings, DatabaseSettings):
+    """The web backend: AI and chat history, but no Odoo credentials."""
+
+    session_hours: int = Field(default=12, ge=1, le=720)
 
 
 class OdooSettings(AppSettings):

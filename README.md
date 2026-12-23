@@ -3,8 +3,9 @@
 A personal chatbot for Odoo Accounting. Target: Odoo 20 on Odoo Online, through the JSON-2 API.
 See [docs/architecture.md](docs/architecture.md) for the design.
 
-**Status:** Phases 1-5 of 10 are done (architecture, configuration, Odoo connection, MCP server,
-read-only accounting tools). There is no chat yet; tools are called with `try_tool`.
+**Status:** Phases 1-6 of 10 are done: the assistant answers questions in the terminal and through
+its HTTP API. It only reads. The web interface follows in Phase 7. Until Phase 9 adds rate limits,
+keep the backend on your own machine (`127.0.0.1`).
 There is no chat interface yet, and nothing can write to Odoo.
 
 ## 1. Prepare Odoo
@@ -55,13 +56,28 @@ In a second terminal, call it as the chatbot will:
 .venv/bin/python -m app.mcp.try_tool get_unpaid_invoices '{"kind": "vendor", "min_total": 50000}'
 ```
 
-Run the web backend (only `/health` exists so far):
+## 4. Ask questions
+
+Set `ANTHROPIC_API_KEY` in `.env` (or `AI_PROVIDER=openai` with `OPENAI_API_KEY` and
+`OPENAI_MODEL`). The accounting data needed for an answer is sent to that provider, which bills each
+question. With the MCP server from step 3 running:
 
 ```bash
-.venv/bin/uvicorn --factory app.main:create_app
+.venv/bin/python -m app.try_chat                            # chat in the terminal
+.venv/bin/python -m app.try_chat "How much do customers owe us?"
+.venv/bin/python -m app.check_ai                            # 11 questions: right tools and figures?
 ```
 
-## 4. Test
+The web backend has logins and saved conversations. Create a user before you log in:
+
+```bash
+.venv/bin/python -m app.create_user amina                   # asks for a password
+.venv/bin/uvicorn --factory app.main:create_app --port 8000
+```
+
+In development, http://127.0.0.1:8000/docs lists its endpoints.
+
+## 5. Test
 
 ```bash
 .venv/bin/pytest            # integration tests are skipped unless configured

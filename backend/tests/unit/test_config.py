@@ -1,6 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
+from app.config import AiSettings
 from tests.conftest import SECRET, make_settings
 
 
@@ -47,3 +48,12 @@ def test_validation_error_does_not_echo_the_secret() -> None:
     with pytest.raises(ValidationError) as caught:
         make_settings(app_env="production", log_level="DEBUG")
     assert SECRET not in str(caught.value)
+
+
+def test_the_chosen_ai_provider_must_be_configured() -> None:
+    token = {"mcp_service_token": "t" * 32}
+    with pytest.raises(ValidationError, match="ANTHROPIC_API_KEY"):
+        AiSettings(_env_file=None, **token)
+    with pytest.raises(ValidationError, match="OPENAI_MODEL"):
+        AiSettings(_env_file=None, ai_provider="openai", openai_api_key="k", **token)
+    assert AiSettings(_env_file=None, anthropic_api_key="k", **token).ai_provider == "claude"

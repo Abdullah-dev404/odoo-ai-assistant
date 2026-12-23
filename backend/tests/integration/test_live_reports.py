@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from app.chat.engine import AnswerEvent, ChatEngine, ToolFinishedEvent
 from app.services.accounting_service import EXPENSE_TYPES, AccountingService
 from app.services.base import RESTARTING_TYPES, OdooQueries
 from app.services.invoice_service import UNPAID, InvoiceService
@@ -18,6 +19,7 @@ from app.services.journal_service import JournalService
 from app.services.odoo_client import OdooClient
 from app.services.report_service import ReportService
 from tests.conftest import make_settings
+from tests.unit.scripted import ScriptedProvider, connect_to
 
 URL, KEY = os.environ.get("ODOO_TEST_URL"), os.environ.get("ODOO_TEST_API_KEY")
 pytestmark = [
@@ -192,3 +194,13 @@ async def test_unpaid_invoices_agree_with_the_ledger(odoo: OdooClient) -> None:
         residual = sum((Decimal(x["amount_residual"]) for x in lines), Decimal(0))
         assert result.total_due == sign * residual.quantize(Decimal("0.01"))
         assert result.total_due == sum(i.due_company_currency for i in result.invoices)
+
+
+async def test_chat_turn_with_real_tool_results(odoo: OdooClient) -> None:
+    """Everything but the AI itself: its two replies are scripted."""
+    total = (await AccountingService(odoo).get_partner_balances(kind="receivable")).total
+    provider = ScriptedProvider([("get_customer_balances", {})], f"They owe {total:,}.")
+    events = [e async for e in ChatEngine(provider, connect_to(odoo)).ask([], "Who owes us?")]
+    finished = next(e for e in events if isinstance(e, ToolFinishedEvent))
+    assert finished.data["total"] == str(total)
+    assert isinstance(events[-1], AnswerEvent) and events[-1].unsupported_figures == []

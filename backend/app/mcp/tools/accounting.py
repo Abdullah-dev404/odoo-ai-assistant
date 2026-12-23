@@ -19,6 +19,7 @@ from app.mcp.tools.parameters import (
 )
 from app.schemas.accounting import (
     AccountBalance,
+    AccountingContext,
     AccountTransactions,
     AccountType,
     BalanceSheet,
@@ -40,6 +41,10 @@ def register(server: MCPServer[Any], odoo: OdooClient) -> None:
     accounting = AccountingService(odoo)
     reports = ReportService(odoo)
     journals = JournalService(odoo)
+
+    async def get_accounting_context() -> AccountingContext:
+        """Today's date in Odoo, the companies, their currency and current fiscal year."""
+        return await accounting.get_context()
 
     async def get_chart_of_accounts(
         search: Annotated[
@@ -250,6 +255,7 @@ def register(server: MCPServer[Any], odoo: OdooClient) -> None:
             line_limit=line_limit,
         )
 
+    add_read_tool(server, "Accounting context", get_accounting_context)
     add_read_tool(server, "Chart of accounts", get_chart_of_accounts)
     add_read_tool(server, "Account balance", get_account_balance)
     add_read_tool(server, "Debit and credit summary", get_debit_credit_summary)

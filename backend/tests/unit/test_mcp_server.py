@@ -14,6 +14,7 @@ from tests.unit.fake_odoo import fake_odoo, line
 TOKEN = "t" * 32
 
 READ_TOOLS = {
+    "get_accounting_context",
     "get_chart_of_accounts",
     "get_account_balance",
     "get_debit_credit_summary",

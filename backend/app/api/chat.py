@@ -1,0 +1,157 @@
+import json
+import logging
+from collections.abc import AsyncIterator
+from contextlib import aclosing
+from datetime import datetime
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.sse import EventSourceResponse
+from pydantic import BaseModel, ConfigDict, StringConstraints
+
+from app.ai.messages import AssistantMessage, Message, UserMessage
+from app.ai.provider import AiError
+from app.api.dependencies import ConversationDep, ServicesDep, UserDep, find_conversation
+from app.chat.engine import AnswerEvent, TextEvent, ToolFinishedEvent, ToolStartedEvent
+from app.db.models import Conversation
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/api", tags=["chat"])
+
+
+class ConversationInfo(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    title: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class ToolResultView(BaseModel):
+    name: str
+    is_error: bool
+    data: Any
+
+
+class MessageView(BaseModel):
+    role: Literal["user", "assistant", "tool"]
+    text: str = ""
+    unsupported_figures: list[str] = []
+    results: list[ToolResultView] = []
+
+
+class ConversationView(ConversationInfo):
+    messages: list[MessageView]
+
+
+class Question(BaseModel):
+    message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
+    conversation_id: str | None = None
+
+
+class DoneEvent(BaseModel):
+    type: Literal["done"] = "done"
+    conversation: ConversationInfo
+    unsupported_figures: list[str]
+
+
+class ErrorEvent(BaseModel):
+    type: Literal["error"] = "error"
+    code: str
+    message: str
+
+
+def _view(message: Message) -> MessageView:
+    """What the interface shows. Provider data and backend context stay on the server."""
+    if isinstance(message, UserMessage):
+        return MessageView(role="user", text=message.text)
+    if isinstance(message, AssistantMessage):
+        return MessageView(
+            role="assistant",
+            text=message.text,
+            unsupported_figures=message.unsupported_figures,
+        )
+    return MessageView(
+        role="tool",
+        results=[
+            ToolResultView(
+                name=result.name,
+                is_error=result.is_error,
+                data=result.content if result.is_error else json.loads(result.content),
+            )
+            for result in message.results
+        ],
+    )
+
+
+@router.get("/conversations")
+async def list_conversations(user: UserDep, services: ServicesDep) -> list[ConversationInfo]:
+    return [
+        ConversationInfo.model_validate(c) for c in await services.history.conversations(user.id)
+    ]
+
+
+@router.get("/conversations/{conversation_id}")
+async def get_conversation(
+    conversation: ConversationDep, services: ServicesDep
+) -> ConversationView:
+    messages = await services.history.messages(conversation)
+    return ConversationView(
+        **ConversationInfo.model_validate(conversation).model_dump(),
+        messages=[_view(message) for message in messages],
+    )
+
+
+@router.delete("/conversations/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_conversation(conversation: ConversationDep, services: ServicesDep) -> None:
+    if conversation.id in services.busy:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Wait for the current answer to finish.")
+    await services.history.delete(conversation)
+
+
+async def _open_conversation(
+    question: Question, user: UserDep, services: ServicesDep
+) -> AsyncIterator[Conversation | None]:
+    """Runs before the stream starts, so that problems still get a proper HTTP status."""
+    if question.conversation_id is None:
+        yield None
+        return
+    conversation = await find_conversation(services, user, question.conversation_id)
+    if conversation.id in services.busy:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Wait for the current answer to finish.")
+    services.busy.add(conversation.id)
+    try:
+        yield conversation
+    finally:
+        services.busy.discard(conversation.id)
+
+
+@router.post("/chat", response_class=EventSourceResponse)
+async def chat(
+    question: Question,
+    user: UserDep,
+    services: ServicesDep,
+    conversation: Annotated[Conversation | None, Depends(_open_conversation)],
+) -> AsyncIterator[TextEvent | ToolStartedEvent | ToolFinishedEvent | DoneEvent | ErrorEvent]:
+    """Answer one question as server-sent events. The last event is `done` or `error`.
+
+    A turn is saved only when it is complete, so after an error the question can be sent again.
+    """
+    try:
+        history = await services.history.messages(conversation) if conversation else []
+        async with aclosing(services.engine.ask(history, question.message)) as events:
+            async for event in events:
+                if not isinstance(event, AnswerEvent):
+                    yield event
+                    continue
+                saved = await services.history.save_turn(user.id, conversation, event.messages)
+                yield DoneEvent(
+                    conversation=ConversationInfo.model_validate(saved),
+                    unsupported_figures=event.unsupported_figures,
+                )
+    except AiError as exc:
+        yield ErrorEvent(code=exc.code, message=exc.user_message)
+    except Exception:
+        logger.exception("Chat request failed")
+        yield ErrorEvent(code="internal", message="Something went wrong. Please try again.")

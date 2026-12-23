@@ -55,3 +55,27 @@ React UI --> FastAPI (login, roles, rate limits, history, audit log)
   and advance payments count.
 - Invoice amount filters and totals use company currency; each document also shows its own currency.
 - Invoices with instalments count as overdue only after their last due date.
+
+## How a question is answered
+
+1. The backend asks the MCP server for today's date, the companies and the fiscal years, and adds
+   them to the question. The date is never left to the AI.
+2. The AI asks for tools. The backend runs only tools that the MCP server marks read-only, at most
+   10 at once and 12 rounds per question. The MCP server validates the arguments.
+3. The answer is streamed. Every figure in it is then looked up in the tool results of the
+   conversation; figures found in none of them are reported, so that the interface can warn. This
+   catches invented, mistyped and self-calculated amounts, not a correct amount with a wrong label.
+   Whole numbers below 100 and plain years are not checked.
+4. The turn is saved when it is complete. A failed turn is not saved and can simply be repeated.
+
+- **Provider independence.** `app/ai/provider.py` is the only interface the app knows. Each reply is
+  stored both neutrally and exactly as the provider sent it: Claude and OpenAI require their own
+  replies back unchanged, and another provider can continue from the neutral form.
+- **Fixed instructions.** The system prompt has no date or user data in it. That keeps prompt caching
+  working and lets saved conversations continue.
+- **Claude fallback.** If a Claude safety check declines a request, Anthropic may answer it with
+  another Claude model (`fallbacks` in `app/ai/claude.py`).
+- **Logins.** Passwords are hashed with Argon2 and session tokens with SHA-256. The cookie is
+  HttpOnly and SameSite=Strict. A conversation is visible only to its owner.
+- **Chat history holds accounting data**, namely the tool results behind each answer. Protect
+  `data/app.db` and its backups like the books themselves.

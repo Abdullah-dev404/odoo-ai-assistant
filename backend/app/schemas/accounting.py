@@ -255,3 +255,14 @@ class JournalEntry(BaseModel):
     total_debit: Decimal
     total_credit: Decimal
     is_balanced: bool
+
+
+class CompanyPeriod(BaseModel):
+    company: Company
+    fiscal_year_from: date
+    fiscal_year_to: date
+
+
+class AccountingContext(BaseModel):
+    today: date
+    companies: list[CompanyPeriod]
