@@ -1,1 +1,65 @@
-# odoo-ai-assistant
+# Odoo AI Accounting Assistant
+
+A personal chatbot for Odoo Accounting. Target: Odoo 20 on Odoo Online, through the JSON-2 API.
+See [docs/architecture.md](docs/architecture.md) for the design.
+
+**Status:** Phases 1-3 of 10 are done (architecture, configuration, Odoo connection). There is no
+chat interface yet, and the Odoo client can only read.
+
+## 1. Prepare Odoo
+
+External API access on Odoo Online needs a **Custom** pricing plan.
+
+1. Create a dedicated internal user, e.g. *AI Assistant*, with Accounting rights only. Do not use
+   an administrator.
+2. Allow longer-lived keys. Odoo limits a normal user's API keys to **1 day** by default. With
+   developer mode on, create a group (Settings > Users & Companies > Groups), set *API Keys maximum
+   duration days* to at most 90, and add only the assistant user to it.
+3. Log in as that user and open My Preferences > Security > **Create Read-only API Key**. Odoo then
+   blocks every write itself. A normal key is needed only from Phase 8.
+
+## 2. Configure
+
+```bash
+cp .env.example .env    # then fill in ODOO_URL, ODOO_DATABASE and ODOO_API_KEY
+```
+
+`.env` is ignored by git. Never commit it or paste keys into a chat.
+
+## 3. Install and check the connection
+
+```bash
+cd backend
+python3.12 -m venv .venv
+.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python -m app.check_odoo
+```
+
+This prints the Odoo version, companies, access rights and any warnings. It changes nothing.
+
+Run the API (only `/health` exists so far):
+
+```bash
+.venv/bin/uvicorn --factory app.main:create_app
+```
+
+## 4. Test
+
+```bash
+.venv/bin/pytest            # integration tests are skipped unless configured
+.venv/bin/ruff check . && .venv/bin/mypy app
+```
+
+### Integration tests
+
+These need a real Odoo that is **not production**: a duplicate of your database, or a throwaway
+Community server with demo data:
+
+```bash
+docker network create odoo-it
+docker run -d --name it-db --network odoo-it -e POSTGRES_USER=odoo -e POSTGRES_PASSWORD=odoo -e POSTGRES_DB=postgres postgres:16
+docker run -d --name it-odoo --network odoo-it -p 127.0.0.1:18069:8069 -e HOST=it-db -e USER=odoo -e PASSWORD=odoo odoo:20.0 odoo -d ittest -i account --with-demo
+```
+
+Create the user and keys as in step 1, export the `ODOO_TEST_*` variables listed in
+`.env.example`, and run `pytest` again. One test attempts to create an entry that Odoo must refuse.

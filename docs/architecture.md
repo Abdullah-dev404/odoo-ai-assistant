@@ -1,0 +1,35 @@
+# Architecture
+
+```
+React UI --> FastAPI (login, roles, rate limits, history, audit log)
+               |--> AI layer (Claude or OpenAI adapter)
+               |      `--> MCP client --> MCP server (private network only)
+               |                            `--> accounting services --> OdooClient --> JSON-2
+               `--> Confirmation service: the only route to a write
+```
+
+## Rules
+
+- **The AI cannot write.** Write tools only prepare a proposal. The backend stores it with a
+  fingerprint, expiry and owner; the user's click on Confirm issues a single-use approval that the
+  AI never sees.
+- **Allowlist.** `app/services/odoo_policy.py` lists every model and method that may be called.
+  Anything else is refused before a request is made.
+- **Writes are never retried.** Each JSON-2 call is its own transaction. If the answer is lost,
+  `OdooUnknownOutcomeError` tells the caller to look for the record first.
+- **Exact amounts.** Decimal numbers from Odoo are parsed to `Decimal`, never `float`. The AI
+  explains figures; it does not calculate them.
+- **No leaks.** Request bodies, keys and Odoo tracebacks are never logged or shown.
+
+## Facts about Odoo 20 checked against a live server
+
+- `/json/version` returns the version without a key.
+- Business rule errors arrive as `odoo.exceptions.*` with a user-readable message; programming
+  errors arrive as status 500.
+- A write with a read-only key fails with `psycopg2.errors.ReadOnlySqlTransaction` (500).
+- API key lifetime is the largest `api_key_duration` of the user's groups, or 1 day if none is set.
+
+## Still to verify on Odoo Online
+
+- That Enterprise's report engine (trial balance, P&L, balance sheet) can be called through JSON-2.
+  The test server is Community, which does not include it.
