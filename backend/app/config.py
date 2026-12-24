@@ -103,3 +103,5 @@ class McpSettings(OdooSettings):
     mcp_service_token: SecretStr = Field(min_length=32)
     # Host headers the server answers to, comma-separated (DNS rebinding protection).
     mcp_allowed_hosts: str = "127.0.0.1:8100,localhost:8100"
+    # Off: the server can only read. On: users can also confirm changes in the chat.
+    odoo_allow_writes: bool = False

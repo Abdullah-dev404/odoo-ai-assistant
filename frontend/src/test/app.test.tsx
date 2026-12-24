@@ -23,7 +23,7 @@ beforeEach(() => {
   routes = {
     "GET /api/auth/me": () => json({ username: "amina" }),
     "GET /api/conversations": () => json([CASH]),
-    "GET /api/conversations/c1": () => json({ ...CASH, messages: SAVED }),
+    "GET /api/conversations/c1": () => json({ ...CASH, messages: SAVED, operations: [] }),
   };
   vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
     const route = `${init?.method ?? "GET"} ${path}`;
@@ -132,4 +132,89 @@ it("switches the theme and remembers it", async () => {
   await userEvent.click(await screen.findByRole("button", { name: "Dark theme" }));
   expect(document.documentElement).toHaveClass("dark");
   expect(localStorage.getItem("theme")).toBe("dark");
+});
+
+const PROPOSAL = {
+  proposal_id: "p1",
+  expires_at: new Date(Date.now() + 600_000).toISOString(),
+  proposal: {
+    title: "Create vendor bill",
+    effect: "Creates a draft in Odoo.",
+    company: { name: "Main Co", currency: "PKR" },
+    facts: [
+      { label: "Vendor", value: "ABC Company" },
+      { label: "Total", value: "50000.00" },
+    ],
+    lines: [{ description: "Chairs", unit_price: "50000.00" }],
+    warnings: ["There is no vendor reference."],
+  },
+};
+const PREPARED = { name: "create_vendor_bill", is_error: false, data: PROPOSAL };
+const operation = (status: string, more = {}) => ({
+  id: "p1",
+  status,
+  expires_at: PROPOSAL.expires_at,
+  result: null,
+  error: null,
+  ...more,
+});
+const withProposal = (state: object) => () =>
+  json({
+    ...CASH,
+    messages: [{ role: "tool", text: "", unsupported_figures: [], results: [PREPARED] }],
+    operations: [state],
+  });
+
+it("changes nothing until Confirm is clicked, then shows Odoo's record", async () => {
+  routes["POST /api/chat"] = () =>
+    sse(
+      { type: "tool_started", id: "t", name: PREPARED.name, title: "" },
+      { type: "tool_finished", id: "t", ...PREPARED },
+      { type: "text", text: "Please check the card." },
+      done,
+    );
+  let finish: (response: Response) => void = () => {};
+  routes["POST /api/operations/p1/confirm"] = () => new Promise((resolve) => (finish = resolve));
+  render(<App />);
+  await userEvent.type(await input(), "Bill ABC{Enter}");
+  const card = within(await screen.findByRole("region", { name: "Create vendor bill" }));
+  expect(card.getByText("ABC Company")).toBeVisible();
+  expect(card.getAllByText("50,000.00")).toHaveLength(2);
+  expect(card.getByText("There is no vendor reference.")).toBeVisible();
+  expect(calls.some((c) => c.route.includes("/operations/"))).toBe(false);
+
+  await userEvent.click(card.getByRole("button", { name: "Confirm" }));
+  expect(card.getByText(/Working in Odoo/)).toBeVisible();
+  expect(card.queryByRole("button")).toBeNull();
+  const result = { record_id: 7, reference: "draft #7", status: "draft", facts: [], notes: [] };
+  finish(json(operation("done", { result })));
+  expect(await card.findByText("Done: draft #7 (draft, ID 7)")).toBeVisible();
+  expect(card.queryByRole("button")).toBeNull();
+});
+
+it.each([
+  ["cancelled", {}, /Cancelled. Nothing was changed/],
+  ["expired", {}, /Expired. Nothing was changed/],
+  ["failed", { error: "The books are locked." }, /Not done. The books are locked/],
+  ["unknown", { error: "Check in Odoo." }, /Check in Odoo/],
+])("shows a %s change after a reload, without buttons", async (status, more, text) => {
+  history.replaceState(null, "", "/#/c/c1");
+  routes["GET /api/conversations/c1"] = withProposal(operation(status, more));
+  render(<App />);
+  const card = within(await screen.findByRole("region", { name: "Create vendor bill" }));
+  expect(card.getByText(text)).toBeVisible();
+  expect(card.queryByRole("button")).toBeNull();
+});
+
+it("asks the server what happened when the answer to Confirm is lost", async () => {
+  history.replaceState(null, "", "/#/c/c1");
+  routes["GET /api/conversations/c1"] = withProposal(operation("pending"));
+  routes["POST /api/operations/p1/confirm"] = () => {
+    routes["GET /api/conversations/c1"] = withProposal(operation("failed", { error: "Locked." }));
+    return Promise.reject(new TypeError("network"));
+  };
+  render(<App />);
+  await userEvent.click(await screen.findByRole("button", { name: "Confirm" }));
+  expect(await screen.findByText(/Not done. Locked/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
 });

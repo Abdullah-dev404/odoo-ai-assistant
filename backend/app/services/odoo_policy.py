@@ -19,7 +19,7 @@ _READ: Mapping[str, Access] = {
     "formatted_read_group": Access.READ,
 }
 
-# Read-only until Phase 8 adds the confirmed write operations.
+# What the server may do unless ODOO_ALLOW_WRITES is on.
 DEFAULT_POLICY: Policy = {
     "res.users": {
         "context_get": Access.READ,
@@ -32,13 +32,41 @@ DEFAULT_POLICY: Policy = {
     "res.partner": _READ,
     "account.account": _READ,
     "account.journal": _READ,
+    "account.tax": _READ,
     "account.move": _READ,
     "account.move.line": _READ,
     "account.payment": _READ,
     "account.bank.statement.line": _READ,
 }
 
-ALLOWED_CONTEXT_KEYS = frozenset({"lang", "tz", "allowed_company_ids", "active_test"})
+# Only the confirmed operations in app/services/operations use these.
+# `onchange` computes a form without saving it. Deleting (`unlink`) is deliberately absent.
+WRITE_POLICY: Policy = {
+    **DEFAULT_POLICY,
+    "account.move": {
+        **_READ,
+        "onchange": Access.READ,
+        "create": Access.WRITE,
+        "write": Access.WRITE,
+        "action_post": Access.WRITE,
+        "button_cancel": Access.WRITE,
+    },
+    "account.move.line": {**_READ, "onchange": Access.READ, "reconcile": Access.WRITE},
+    "account.payment.register": {"create": Access.WRITE, "action_create_payments": Access.WRITE},
+    "account.move.reversal": {"create": Access.WRITE, "refund_moves": Access.WRITE},
+}
+
+ALLOWED_CONTEXT_KEYS = frozenset(
+    {
+        "lang",
+        "tz",
+        "allowed_company_ids",
+        "active_test",
+        "default_move_type",
+        "active_model",
+        "active_ids",
+    }
+)
 
 
 def check(policy: Policy, model: str, method: str, context: Mapping[str, object]) -> Access:

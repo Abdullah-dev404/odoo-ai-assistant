@@ -40,11 +40,18 @@ class AccountingMCPServer(MCPServer[Any]):
         return await super().call_tool(name, arguments, context)
 
 
-def add_read_tool[**P, R](
-    server: MCPServer[Any], title: str, function: Callable[P, Awaitable[R]]
-) -> None:
-    """Register a tool that never changes Odoo. Its docstring is what the AI reads."""
+# Marks tools whose result is a sealed proposal. Preparing one changes nothing in Odoo.
+PROPOSAL_META = {"proposal": True}
 
+
+def _add[**P, R](
+    server: MCPServer[Any],
+    title: str,
+    function: Callable[P, Awaitable[R]],
+    *,
+    read_only: bool,
+    meta: dict[str, Any] | None = None,
+) -> None:
     @functools.wraps(function)
     async def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
         try:
@@ -56,9 +63,31 @@ def add_read_tool[**P, R](
     server.tool(
         title=title,
         annotations=ToolAnnotations(
-            read_only_hint=True,
-            destructive_hint=False,
-            idempotent_hint=True,
+            read_only_hint=read_only,
+            destructive_hint=not read_only,
+            idempotent_hint=read_only,
             open_world_hint=False,
         ),
+        meta=meta,
     )(wrapper)
+
+
+def add_read_tool[**P, R](
+    server: MCPServer[Any], title: str, function: Callable[P, Awaitable[R]]
+) -> None:
+    """Register a tool that never changes Odoo. Its docstring is what the AI reads."""
+    _add(server, title, function, read_only=True)
+
+
+def add_proposal_tool[**P, R](
+    server: MCPServer[Any], title: str, function: Callable[P, Awaitable[R]]
+) -> None:
+    """Register a tool that prepares a change for the user to confirm."""
+    _add(server, title, function, read_only=True, meta=PROPOSAL_META)
+
+
+def add_write_tool[**P, R](
+    server: MCPServer[Any], title: str, function: Callable[P, Awaitable[R]]
+) -> None:
+    """Register a tool that changes Odoo. The chat never offers these to the AI."""
+    _add(server, title, function, read_only=False)

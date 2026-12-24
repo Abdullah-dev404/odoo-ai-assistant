@@ -10,9 +10,7 @@ React UI --> FastAPI (login, roles, rate limits, history, audit log)
 
 ## Rules
 
-- **The AI cannot write.** Write tools only prepare a proposal. The backend stores it with a
-  fingerprint, expiry and owner; the user's click on Confirm issues a single-use approval that the
-  AI never sees.
+- **The AI cannot write.** Its tools only prepare a proposal; see "How a change is made".
 - **Allowlist.** `app/services/odoo_policy.py` lists every model and method that may be called.
   Anything else is refused before a request is made.
 - **One process holds the Odoo key.** Only the MCP server has it. It accepts requests only with the
@@ -33,10 +31,13 @@ React UI --> FastAPI (login, roles, rate limits, history, audit log)
   errors arrive as status 500.
 - A write with a read-only key fails with `psycopg2.errors.ReadOnlySqlTransaction` (500).
 - API key lifetime is the largest `api_key_duration` of the user's groups, or 1 day if none is set.
-
 - Sums over no lines come back as `false`, not 0.
 - Income and expense accounts restart each fiscal year, so their opening balance counts only from
   the start of the fiscal year. Other accounts carry their whole history.
+- Lines created through the API get the account's default taxes unless `tax_ids` is sent, so journal
+  entries send an empty list.
+- `button_cancel` returns `null`, and `action_post` returns `false`; the record has to be read back.
+- Reversing a journal entry posts the reversal; reversing an invoice creates a draft credit note.
 
 ## Still to verify on Odoo Online
 
@@ -79,6 +80,36 @@ React UI --> FastAPI (login, roles, rate limits, history, audit log)
   HttpOnly and SameSite=Strict. A conversation is visible only to its owner.
 - **Chat history holds accounting data**, namely the tool results behind each answer. Protect
   `data/app.db` and its backups like the books themselves.
+
+## How a change is made
+
+1. The AI calls a tool such as `create_vendor_bill`. The MCP server checks the request against Odoo
+   (contact, account, tax, currency, lock dates, duplicates, balance) and describes the exact effect.
+   For invoices, Odoo computes accounts, taxes and totals itself with `onchange`, which saves nothing.
+2. The server returns the proposal with a **seal**: the request and a digest of everything shown,
+   signed with a key derived from the service token, valid for 15 minutes.
+3. The chat engine removes the seal before the AI or the browser sees the result. The backend stores
+   it with its owner once the answer is complete.
+4. The user clicks Confirm. One atomic database step moves the proposal from `pending` to
+   `executing`, so two clicks or two tabs cannot run it twice. Typing "yes" does nothing.
+5. The backend calls `execute_confirmed_operation`, which is never offered to the AI. The MCP server
+   checks the seal, prepares the operation **again** and refuses if anything differs from what the
+   user saw. Then it makes the change and reads the record back.
+6. The outcome is stored, logged and given to the AI with the next question.
+
+- **Lost answers.** A write is sent once. If the answer is lost, the server looks for the record. If
+  it cannot tell, the state is `unknown` and the user is told to check; it is never called a failure.
+- **Still a race.** Odoo has no lock across API calls. Someone who edits the same record in Odoo in
+  the moment between the last check and the change is not noticed.
+- **Audit log.** The table `audit_log` records every proposal, confirmation, cancellation and
+  outcome. On SQLite, triggers refuse to change or delete rows. Whoever can edit the database file
+  can still remove them, so back it up.
+- **Trust boundary.** Whoever holds the service token can prepare and execute without a click. Keep
+  it as safe as the Odoo key.
+- **Off by default.** Without `ODOO_ALLOW_WRITES=true` the write tools do not exist and the allowlist
+  is read-only.
+- **Not offered:** deleting, resetting posted entries to draft, creating contacts, and payments
+  without an invoice. Posted entries are corrected by reversal.
 
 ## Web interface
 

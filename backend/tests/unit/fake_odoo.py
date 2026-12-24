@@ -85,6 +85,7 @@ OPERATORS: dict[str, Callable[[Any, Any], bool]] = {
     "in": lambda a, b: bool(set(a) & set(b)) if isinstance(a, list) else a in b,
     "not in": lambda a, b: a not in b,
     "ilike": lambda a, b: bool(a) and b.lower() in a.lower(),
+    "=ilike": lambda a, b: bool(a) and b.lower() == a.lower(),
     "=like": lambda a, b: a.startswith(b.rstrip("%")),
 }
 
@@ -153,20 +154,25 @@ def fake_odoo(
 
     def handle(request: httpx.Request) -> httpx.Response:
         _, model, method = request.url.path.rsplit("/", 2)
-        body = json.loads(request.content)
-        if method == "context_get":
-            return httpx.Response(200, json={"uid": 7, "tz": "Asia/Karachi"})
-        rows = [r for r in data[model] if _matches(r, body["domain"])]
-        result: Any
-        if method == "formatted_read_group":
-            result = _grouped(rows, body["groupby"], body["aggregates"])
-        elif method == "search_count":
-            result = len(rows)
-        else:
-            start = body.get("offset") or 0
-            stop = start + body["limit"] if body.get("limit") else None
-            rows = _sorted(rows, body.get("order") or "id")[start:stop]
-            result = [{f: r[f] for f in ("id", *body["fields"])} for r in rows]
-        return httpx.Response(200, content=json.dumps(result, default=_json))
+        return answer_read(data, model, method, json.loads(request.content))
 
     return OdooClient(make_settings(), transport=httpx.MockTransport(handle))
+
+
+def answer_read(
+    data: dict[str, list[Record]], model: str, method: str, body: Record
+) -> httpx.Response:
+    if method == "context_get":
+        return httpx.Response(200, json={"uid": 7, "tz": "Asia/Karachi"})
+    rows = [r for r in data[model] if _matches(r, body["domain"])]
+    result: Any
+    if method == "formatted_read_group":
+        result = _grouped(rows, body["groupby"], body["aggregates"])
+    elif method == "search_count":
+        result = len(rows)
+    else:
+        start = body.get("offset") or 0
+        stop = start + body["limit"] if body.get("limit") else None
+        rows = _sorted(rows, body.get("order") or "id")[start:stop]
+        result = [{f: r[f] for f in ("id", *body["fields"])} for r in rows]
+    return httpx.Response(200, content=json.dumps(result, default=_json))

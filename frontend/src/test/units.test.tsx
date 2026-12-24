@@ -5,6 +5,8 @@ import { ResultView, scopeText } from "../components/ResultView";
 import { ThreadItem } from "../components/Thread";
 import { formatAmount } from "../format";
 
+const NONE = { states: {}, working: new Set<string>(), onDecide: () => {} };
+
 describe("formatAmount", () => {
   it.each([
     ["1234567.50", "1,234,567.50"],
@@ -95,7 +97,11 @@ describe("answers", () => {
       '| A | B |\n|---|---:|\n| Cash | 5 |\n\n<img src="https://evil.test/a"> ' +
       "![pic](https://evil.test/b) [click](https://evil.test/c)";
     const { container } = render(
-      <ThreadItem item={{ kind: "assistant", text, unsupported: ["5,000"] }} finished />,
+      <ThreadItem
+        item={{ kind: "assistant", text, unsupported: ["5,000"] }}
+        finished
+        operations={NONE}
+      />,
     );
     expect(screen.getByRole("table")).toHaveTextContent("Cash");
     expect(container.querySelector("img, a")).toBeNull();

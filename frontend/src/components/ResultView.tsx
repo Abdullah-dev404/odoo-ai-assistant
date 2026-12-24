@@ -33,6 +33,9 @@ function asText(value: Obj): string | null {
     : null;
 }
 
+/** One value of a proposal or result, formatted like the tables. */
+export const showValue = (value: unknown) => cell("", value);
+
 function cell(key: string, value: unknown): ReactNode {
   if (value === null || value === undefined || value === "") return "–";
   if (isAmount(value)) return formatAmount(value);
@@ -46,6 +49,8 @@ function cell(key: string, value: unknown): ReactNode {
 
 const nameOf = (value: unknown) => (isObject(value) ? asText(value) : value);
 const isNumeric = (value: unknown) => isAmount(value) || typeof value === "number";
+
+export const Rows = ({ rows }: { rows: Obj[] }) => <Table rows={rows} parent={{}} />;
 
 function Table({ rows, parent }: { rows: Obj[]; parent: Obj }) {
   const heading = nameOf(isObject(parent.summary) ? parent.summary.account : parent.account);

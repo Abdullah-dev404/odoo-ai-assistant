@@ -21,6 +21,7 @@ def _isolated_environment(monkeypatch: pytest.MonkeyPatch) -> None:
         "ODOO_URL",
         "ODOO_DATABASE",
         "ODOO_API_KEY",
+        "ODOO_ALLOW_WRITES",
         "APP_ENV",
         "LOG_LEVEL",
         "MCP_SERVICE_TOKEN",

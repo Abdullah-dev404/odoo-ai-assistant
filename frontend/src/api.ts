@@ -16,6 +16,40 @@ export interface MessageView {
 
 export interface ConversationView extends ConversationInfo {
   messages: MessageView[];
+  operations: OperationView[];
+}
+
+export interface Fact {
+  label: string;
+  value: string;
+}
+
+/** A change the assistant prepared. Nothing has happened in Odoo yet. */
+export interface PreparedOperation {
+  proposal_id: string;
+  expires_at: string;
+  proposal: {
+    title: string;
+    effect: string;
+    company: { name: string; currency: string };
+    facts: Fact[];
+    lines: Record<string, unknown>[];
+    warnings: string[];
+  };
+}
+
+export interface OperationView {
+  id: string;
+  status: "pending" | "expired" | "cancelled" | "executing" | "done" | "failed" | "unknown";
+  expires_at: string;
+  result: {
+    record_id: number;
+    reference: string;
+    status: string;
+    facts: Fact[];
+    notes: string[];
+  } | null;
+  error: string | null;
 }
 
 export type ChatEvent =
@@ -70,6 +104,10 @@ export const getConversation = (id: string) =>
   json<ConversationView>(`/api/conversations/${encodeURIComponent(id)}`);
 export const deleteConversation = (id: string) =>
   request(`/api/conversations/${encodeURIComponent(id)}`, { method: "DELETE" });
+
+/** The only way to make or refuse a proposed change. The answer is what became of it. */
+export const decide = (id: string, decision: "confirm" | "cancel") =>
+  json<OperationView>(`/api/operations/${encodeURIComponent(id)}/${decision}`, { method: "POST" });
 
 /** Ask a question and receive the answer piece by piece. Always ends with `done` or `error`. */
 export async function* ask(

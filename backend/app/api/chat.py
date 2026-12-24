@@ -14,6 +14,7 @@ from app.ai.messages import AssistantMessage, Message, UserMessage
 from app.ai.provider import AiError
 from app.api.dependencies import ConversationDep, Services, ServicesDep, UserDep, find_conversation
 from app.chat.engine import AnswerEvent, TextEvent, ToolFinishedEvent, ToolStartedEvent
+from app.chat.operations import OperationView
 from app.db.models import Conversation
 
 logger = logging.getLogger(__name__)
@@ -44,6 +45,7 @@ class MessageView(BaseModel):
 
 class ConversationView(ConversationInfo):
     messages: list[MessageView]
+    operations: list[OperationView]
 
 
 class Question(BaseModel):
@@ -106,6 +108,7 @@ async def get_conversation(
     return ConversationView(
         **ConversationInfo.model_validate(conversation).model_dump(),
         messages=[_view(message) for message in messages],
+        operations=await services.operations.in_conversation(conversation),
     )
 
 
@@ -113,6 +116,7 @@ async def get_conversation(
 async def delete_conversation(conversation: ConversationDep, services: ServicesDep) -> None:
     if conversation.id in services.busy:
         raise HTTPException(status.HTTP_409_CONFLICT, "Wait for the current answer to finish.")
+    await services.operations.cancel_pending(conversation)
     await services.history.delete(conversation)
 
 
@@ -143,12 +147,15 @@ async def _produce(
     """Put every event of one turn in the queue. The last one is `done` or `error`."""
     try:
         history = await services.history.messages(conversation) if conversation else []
-        async with aclosing(services.engine.ask(history, question.message)) as events:
+        changes = await services.operations.summary(conversation) if conversation else []
+        async with aclosing(services.engine.ask(history, question.message, changes)) as events:
             async for event in events:
                 if not isinstance(event, AnswerEvent):
                     queue.put_nowait(event)
                     continue
-                saved = await services.history.save_turn(user_id, conversation, event.messages)
+                saved = await services.history.save_turn(
+                    user_id, conversation, event.messages, event.proposals
+                )
                 queue.put_nowait(
                     DoneEvent(
                         conversation=ConversationInfo.model_validate(saved),

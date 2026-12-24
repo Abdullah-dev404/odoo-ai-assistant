@@ -1,7 +1,8 @@
 """Check that the AI picks the right tools and figures: python -m app.check_ai
 
-Asks real questions through the configured AI and MCP server. It only reads, but each run is
-billed by the AI provider, and the answers' accounting data is sent to that provider.
+Asks real questions through the configured AI and MCP server. It changes nothing: a change it
+prepares can never be confirmed. Each run is billed by the AI provider, and the answers'
+accounting data is sent to that provider.
 """
 
 import asyncio
@@ -17,7 +18,7 @@ from app.config import AiSettings
 from app.mcp.client import connect
 
 # Each conversation is a list of (question, tools of which at least one must succeed).
-# An empty set means that no tool may be needed, as for a write request.
+# An empty set means that no tool may be needed, or that it may rightly fail (unknown vendor).
 MOVEMENTS = {"get_trial_balance", "get_debit_credit_summary"}
 CONVERSATIONS: list[list[tuple[str, set[str]]]] = [
     [("Show me debit and credit balances for this month.", MOVEMENTS)],

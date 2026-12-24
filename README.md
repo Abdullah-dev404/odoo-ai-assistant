@@ -3,10 +3,9 @@
 A personal chatbot for Odoo Accounting. Target: Odoo 20 on Odoo Online, through the JSON-2 API.
 See [docs/architecture.md](docs/architecture.md) for the design.
 
-**Status:** Phases 1-7 of 10 are done: the assistant answers questions in the browser. It only reads;
-creating and changing records follows in Phase 8. Until Phase 9 adds rate limits,
-keep the backend on your own machine (`127.0.0.1`).
-There is no chat interface yet, and nothing can write to Odoo.
+**Status:** Phases 1-8 of 10 are done: the assistant answers questions in the browser and, if you
+switch it on, makes changes that you confirm. Until Phase 9 adds rate limits and roles, keep the
+backend on your own machine (`127.0.0.1`).
 
 ## 1. Prepare Odoo
 
@@ -18,7 +17,7 @@ External API access on Odoo Online needs a **Custom** pricing plan.
    developer mode on, create a group (Settings > Users & Companies > Groups), set *API Keys maximum
    duration days* to at most 90, and add only the assistant user to it.
 3. Log in as that user and open My Preferences > Security > **Create Read-only API Key**. Odoo then
-   blocks every write itself. A normal key is needed only from Phase 8.
+   blocks every write itself. A normal key is needed only to make changes; see step 5.
 
 ## 2. Configure
 
@@ -85,7 +84,37 @@ npm ci
 npm run dev                 # then open http://127.0.0.1:5173
 ```
 
-## 5. Test
+## 5. Make changes (off by default)
+
+The assistant can prepare invoices, bills, payments, journal entries, postings, reversals and
+reconciliations. Each one appears as a card and happens only when you click **Confirm**. Try it on
+a duplicate of your database first.
+
+1. In Odoo, log in as the assistant's user and create a normal API key instead of the read-only one.
+2. In `.env`, set the new `ODOO_API_KEY` and `ODOO_ALLOW_WRITES=true`, and restart the MCP server.
+
+| Ask for | What Confirm does |
+|---|---|
+| New invoice, bill or journal entry | Creates a **draft** |
+| Change or cancel an invoice or bill | Drafts only |
+| Post | Puts a draft in the books |
+| Reverse | Entry: posts the opposite entry. Invoice or bill: creates a draft credit note |
+| Payment | Records it against one posted invoice or bill, at most the amount due |
+| Reconcile | Matches open items of one account |
+
+- A proposal expires after 15 minutes, works once, and is refused if the data in Odoo has changed.
+- If the outcome is **not certain**, look in Odoo before you try again.
+- Contacts, products and accounts are not created, and nothing is ever deleted. Bank statement
+  lines are matched in Odoo's own bank reconciliation screen.
+- The terminal chat can prepare changes but not confirm them.
+
+See who prepared, confirmed or cancelled what, and how it ended:
+
+```bash
+.venv/bin/python -m app.audit_log 20
+```
+
+## 6. Test
 
 ```bash
 .venv/bin/pytest            # integration tests are skipped unless configured
@@ -108,4 +137,5 @@ docker run -d --name it-odoo --network odoo-it -p 127.0.0.1:18069:8069 -e HOST=i
 ```
 
 Create the user and keys as in step 1, export the `ODOO_TEST_*` variables listed in
-`.env.example`, and run `pytest` again. One test attempts to create an entry that Odoo must refuse.
+`.env.example`, and run `pytest` again. `test_live_operations.py` **writes** to that database: it
+creates and posts bills, payments and entries.

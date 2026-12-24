@@ -5,6 +5,7 @@ from fastapi import Cookie, Depends, HTTPException, Request, status
 
 from app.chat.engine import ChatEngine
 from app.chat.history import ChatHistory
+from app.chat.operations import OperationDesk
 from app.db.models import Conversation, User
 from app.security.auth import AuthService
 
@@ -16,6 +17,7 @@ class Services:
     auth: AuthService
     history: ChatHistory
     engine: ChatEngine
+    operations: OperationDesk
     busy: set[str] = field(default_factory=set)  # conversations being answered right now
 
 

@@ -3,7 +3,9 @@ import { memo, useState } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { toolTitle } from "../format";
+import type { OperationView, PreparedOperation } from "../api";
 import type { Item } from "../thread";
+import { ProposalCard } from "./ProposalCard";
 import { ResultView, scopeText } from "./ResultView";
 
 /**
@@ -45,7 +47,22 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
-function ToolCard({ item }: { item: Extract<Item, { kind: "tool" }> }) {
+const isProposal = (data: unknown): data is PreparedOperation =>
+  typeof data === "object" && data !== null && "proposal_id" in data;
+
+export interface Operations {
+  states: Record<string, OperationView>;
+  working: ReadonlySet<string>;
+  onDecide: (id: string, decision: "confirm" | "cancel") => void;
+}
+
+interface ToolProps {
+  item: Extract<Item, { kind: "tool" }>;
+  finished: boolean;
+  operations: Operations;
+}
+
+function ToolCard({ item, finished, operations }: ToolProps) {
   const title = toolTitle(item.name);
   if (item.status === "running")
     return (
@@ -63,6 +80,18 @@ function ToolCard({ item }: { item: Extract<Item, { kind: "tool" }> }) {
         </span>
       </p>
     );
+  if (isProposal(item.data)) {
+    const id = item.data.proposal_id;
+    return (
+      <ProposalCard
+        data={item.data}
+        state={operations.states[id]}
+        ready={finished}
+        working={operations.working.has(id)}
+        onDecide={operations.onDecide}
+      />
+    );
+  }
   return (
     <details className="group overflow-hidden rounded-lg border border-line">
       <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-sm hover:bg-panel">
@@ -84,9 +113,11 @@ function ToolCard({ item }: { item: Extract<Item, { kind: "tool" }> }) {
 export const ThreadItem = memo(function ThreadItem({
   item,
   finished,
+  operations,
 }: {
   item: Item;
   finished: boolean;
+  operations: Operations;
 }) {
   if (item.kind === "user")
     return (
@@ -94,7 +125,8 @@ export const ThreadItem = memo(function ThreadItem({
         {item.text}
       </div>
     );
-  if (item.kind === "tool") return <ToolCard item={item} />;
+  if (item.kind === "tool")
+    return <ToolCard item={item} finished={finished} operations={operations} />;
   return (
     <div>
       <div className="answer leading-relaxed break-words">

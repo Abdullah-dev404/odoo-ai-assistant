@@ -1,5 +1,5 @@
 import { LoaderCircle, Menu } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as api from "../api";
 import { applyEvent, fromSaved, type Item } from "../thread";
 import type { useTheme } from "../useTheme";
@@ -40,6 +40,8 @@ export function Chat({ username, theme, onLoggedOut }: Props) {
   const [draft, setDraft] = useState("");
   const [menu, setMenu] = useState(false);
   const [pending, setPending] = useState<Pending | null>(null);
+  const [states, setStates] = useState<Record<string, api.OperationView>>({});
+  const [working, setWorking] = useState<ReadonlySet<string>>(new Set());
   const answer = useRef<AbortController | null>(null);
   const opening = useRef(0);
   const scroller = useRef<HTMLDivElement>(null);
@@ -67,6 +69,7 @@ export function Chat({ username, theme, onLoggedOut }: Props) {
         (conversation) => {
           if (!current()) return;
           setSaved(fromSaved(conversation.messages));
+          setStates(Object.fromEntries(conversation.operations.map((o) => [o.id, o])));
           setLoading(false);
         },
         (error: unknown) => {
@@ -96,6 +99,41 @@ export function Chat({ username, theme, onLoggedOut }: Props) {
     history.replaceState(null, "", id ? `#/c/${id}` : location.pathname);
     if (id) await load(id);
   }
+
+  const decide = useCallback(
+    async (id: string, decision: "confirm" | "cancel") => {
+      setNotice("");
+      setWorking((now) => new Set(now).add(id));
+      try {
+        const state = await api.decide(id, decision);
+        setStates((now) => ({ ...now, [id]: state }));
+      } catch (error) {
+        // The request may have arrived: ask the server what happened instead of guessing.
+        setNotice(report(error));
+        const conversation = idFromAddress();
+        if (conversation) await load(conversation);
+      } finally {
+        setWorking((now) => new Set([...now].filter((other) => other !== id)));
+      }
+    },
+    [load, report],
+  );
+  const operations = useMemo(
+    () => ({
+      states,
+      working,
+      onDecide: (...args: Parameters<typeof decide>) => void decide(...args),
+    }),
+    [states, working, decide],
+  );
+
+  // After a reload in the middle of a change: keep asking until its outcome is known.
+  useEffect(() => {
+    const running = Object.values(states).some((o) => o.status === "executing");
+    if (!running || !activeId) return;
+    const timer = setTimeout(() => void load(activeId), 2000);
+    return () => clearTimeout(timer);
+  }, [states, activeId, load]);
 
   const started = useRef(false);
   useEffect(() => {
@@ -247,7 +285,8 @@ export function Chat({ username, theme, onLoggedOut }: Props) {
               <div className="my-auto">
                 <h1 className="text-2xl font-semibold">What do you want to know?</h1>
                 <p className="mt-1 text-soft">
-                  Answers come from your Odoo accounting. The assistant can read it, not change it.
+                  Answers come from your Odoo accounting. Changes are only made after you confirm
+                  them.
                 </p>
                 <ul className="mt-5 grid gap-2 sm:grid-cols-2">
                   {EXAMPLES.map((example) => (
@@ -265,7 +304,7 @@ export function Chat({ username, theme, onLoggedOut }: Props) {
             )}
             {loading && <p className="text-soft">Loading…</p>}
             {items.map((item, n) => (
-              <ThreadItem key={n} item={item} finished={n < saved.length} />
+              <ThreadItem key={n} item={item} finished={n < saved.length} operations={operations} />
             ))}
             {waiting && (
               <p role="status" className="flex items-center gap-2 text-sm text-soft">
@@ -274,7 +313,11 @@ export function Chat({ username, theme, onLoggedOut }: Props) {
             )}
             {failed && (
               <>
-                <ThreadItem item={{ kind: "user", text: failed.question }} finished />
+                <ThreadItem
+                  item={{ kind: "user", text: failed.question }}
+                  finished
+                  operations={operations}
+                />
                 <div role="alert" className="rounded-lg border border-danger px-4 py-3 text-sm">
                   <p>{failed.message}</p>
                   <button

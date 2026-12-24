@@ -11,6 +11,7 @@ from app.ai.provider import AiError
 from app.chat.engine import Connect
 from app.mcp.server import build_server
 from app.services.odoo_client import OdooClient
+from app.services.operations.service import OperationService
 
 Step = str | AiError | list[tuple[str, dict[str, Any]]]
 
@@ -45,11 +46,11 @@ class ScriptedProvider:
         pass
 
 
-def connect_to(odoo: OdooClient) -> Connect:
+def connect_to(odoo: OdooClient, changes: OperationService | None = None) -> Connect:
     def connect() -> AbstractAsyncContextManager[Client]:
         @asynccontextmanager
         async def session() -> AsyncGenerator[Client]:
-            async with Client(build_server(odoo)) as client:
+            async with Client(build_server(odoo, changes)) as client:
                 yield client
 
         return session()

@@ -5,8 +5,9 @@ from collections.abc import Sequence
 from sqlalchemy import delete, func, select
 
 from app.ai.messages import Message, UserMessage, message_adapter
-from app.db.models import Conversation, StoredMessage, utc_now
+from app.db.models import AuditEntry, Conversation, Operation, StoredMessage, utc_now
 from app.db.session import Database
+from app.schemas.operations import PreparedOperation
 
 TITLE_LENGTH = 60
 
@@ -50,7 +51,11 @@ class ChatHistory:
             return [message_adapter.validate_python(payload) for payload in rows]
 
     async def save_turn(
-        self, user_id: int, conversation: Conversation | None, messages: Sequence[Message]
+        self,
+        user_id: int,
+        conversation: Conversation | None,
+        messages: Sequence[Message],
+        proposals: Sequence[PreparedOperation] = (),
     ) -> Conversation:
         """Add one complete turn, all of it or nothing. Starts a conversation if there is none."""
         async with self._db.session.begin() as session:
@@ -77,6 +82,28 @@ class ChatHistory:
                 )
                 for n, message in enumerate(messages)
             )
+            for prepared in proposals:
+                proposal = prepared.proposal.model_dump(mode="json")
+                session.add(
+                    Operation(
+                        id=prepared.proposal_id,
+                        user_id=user_id,
+                        conversation_id=conversation.id,
+                        name=prepared.operation,
+                        proposal=proposal,
+                        seal=prepared.seal,
+                        expires_at=prepared.expires_at,
+                    )
+                )
+                session.add(
+                    AuditEntry(
+                        user_id=user_id,
+                        operation_id=prepared.proposal_id,
+                        operation=prepared.operation,
+                        event="prepared",
+                        details={"conversation_id": conversation.id, "proposal": proposal},
+                    )
+                )
         return conversation
 
     async def delete(self, conversation: Conversation) -> None:

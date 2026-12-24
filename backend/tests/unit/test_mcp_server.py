@@ -3,11 +3,13 @@ from typing import Any
 import httpx
 import pytest
 from mcp.client import Client
+from pydantic import SecretStr
 from starlette.testclient import TestClient
 
 from app.config import McpSettings
 from app.mcp.server import build_server, create_mcp_app
 from app.services.odoo_client import OdooClient
+from app.services.operations.service import OperationService
 from tests.conftest import make_settings
 from tests.unit.fake_odoo import fake_odoo, line
 
@@ -41,6 +43,20 @@ READ_TOOLS = {
     "get_unposted_journal_entries",
     "get_unreconciled_transactions",
     "get_reconciliation_status",
+    "find_partners",
+    "get_taxes",
+}
+PROPOSAL_TOOLS = {
+    "create_customer_invoice",
+    "create_vendor_bill",
+    "update_invoice",
+    "cancel_invoice",
+    "create_journal_entry",
+    "post_journal_entry",
+    "reverse_journal_entry",
+    "register_customer_payment",
+    "register_vendor_payment",
+    "reconcile_transactions",
 }
 
 
@@ -57,6 +73,17 @@ async def test_registered_tools_are_described_read_only_and_strict() -> None:
         assert tool.description
         assert tool.annotations and tool.annotations.read_only_hint
         assert tool.input_schema["additionalProperties"] is False
+
+
+async def test_only_the_execute_tool_is_not_read_only() -> None:
+    odoo = fake_odoo([])
+    server = build_server(odoo, OperationService(odoo, SecretStr(TOKEN)))
+    async with odoo, Client(server) as client:
+        tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+    assert set(tools) == READ_TOOLS | PROPOSAL_TOOLS | {"execute_confirmed_operation"}
+    writers = {n for n, t in tools.items() if not (t.annotations and t.annotations.read_only_hint)}
+    assert writers == {"execute_confirmed_operation"}
+    assert {n for n, t in tools.items() if (t.meta or {}).get("proposal")} == PROPOSAL_TOOLS
 
 
 async def test_amounts_travel_as_exact_strings() -> None:
@@ -126,3 +153,26 @@ def test_short_service_token_is_rejected() -> None:
             odoo_api_key="k",
             mcp_service_token="short",
         )
+
+
+@pytest.mark.parametrize("allowed", [False, True])
+def test_changes_are_off_unless_switched_on(allowed: bool) -> None:
+    settings = McpSettings(
+        _env_file=None,  # type: ignore[call-arg]
+        odoo_url="https://odoo.test",
+        odoo_database="x",
+        odoo_api_key="k",  # type: ignore[arg-type]
+        mcp_service_token=TOKEN,  # type: ignore[arg-type]
+        **({"odoo_allow_writes": True} if allowed else {}),
+    )
+    request = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    headers = {
+        "Authorization": f"Bearer {TOKEN}",
+        "Accept": "application/json, text/event-stream",
+        "Host": "127.0.0.1:8100",
+    }
+    with TestClient(create_mcp_app(settings)) as client:
+        response = client.post("/mcp", json=request, headers=headers)
+    assert response.status_code == 200, response.text
+    assert ("create_vendor_bill" in response.text) is allowed
+    assert ("execute_confirmed_operation" in response.text) is allowed

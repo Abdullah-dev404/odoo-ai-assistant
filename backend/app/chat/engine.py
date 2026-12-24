@@ -24,6 +24,7 @@ from app.ai.messages import (
 )
 from app.ai.prompt import SYSTEM_PROMPT
 from app.ai.provider import AiError, AiProvider
+from app.schemas.operations import PreparedOperation
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +59,7 @@ class AnswerEvent(BaseModel):
     type: Literal["answer"] = "answer"
     messages: list[Message]
     unsupported_figures: list[str]
+    proposals: list[PreparedOperation] = []
 
 
 Event = TextEvent | ToolStartedEvent | ToolFinishedEvent | AnswerEvent
@@ -87,11 +89,16 @@ class ChatEngine:
         self._provider = provider
         self._connect = connect
 
-    async def ask(self, history: Sequence[Message], question: str) -> AsyncGenerator[Event]:
-        """Answer one question. Raises AiError; a failed turn leaves nothing to save."""
+    async def ask(
+        self, history: Sequence[Message], question: str, changes: Sequence[Any] = ()
+    ) -> AsyncGenerator[Event]:
+        """Answer one question. Raises AiError; a failed turn leaves nothing to save.
+
+        `changes` tells the AI what became of the changes proposed earlier in the conversation.
+        """
         try:
             async with self._connect() as client:
-                async for event in self._turn(client, history, question):
+                async for event in self._turn(client, history, question, changes):
                     yield event
         except AiError:
             raise
@@ -106,7 +113,7 @@ class ChatEngine:
             raise (ToolsUnavailableError if offline else AiError) from exc
 
     async def _turn(
-        self, client: Client, history: Sequence[Message], question: str
+        self, client: Client, history: Sequence[Message], question: str, changes: Sequence[Any]
     ) -> AsyncGenerator[Event]:
         # Only tools marked read-only are offered, and only offered tools are ever run.
         listed = [
@@ -114,6 +121,8 @@ class ChatEngine:
             for tool in (await client.list_tools()).tools
             if tool.annotations and tool.annotations.read_only_hint and tool.name != CONTEXT_TOOL
         ]
+        proposing = {tool.name for tool in listed if (tool.meta or {}).get("proposal")}
+        proposals: list[PreparedOperation] = []
         titles = {tool.name: tool.title or tool.name for tool in listed}
         specs = [
             ToolSpec(
@@ -123,7 +132,9 @@ class ChatEngine:
             )
             for tool in sorted(listed, key=lambda tool: tool.name)
         ]
-        new: list[Message] = [UserMessage(text=question, context=await self._context(client))]
+        new: list[Message] = [
+            UserMessage(text=question, context=await self._context(client, changes))
+        ]
 
         for _ in range(MAX_ROUNDS):
             reply: AssistantMessage | None = None
@@ -139,7 +150,11 @@ class ChatEngine:
             new.append(reply)
             if not reply.tool_calls:
                 reply.unsupported_figures = unsupported_figures(reply.text, _sources(history, new))
-                yield AnswerEvent(messages=new, unsupported_figures=reply.unsupported_figures)
+                yield AnswerEvent(
+                    messages=new,
+                    unsupported_figures=reply.unsupported_figures,
+                    proposals=proposals,
+                )
                 return
             for call in reply.tool_calls:
                 yield ToolStartedEvent(
@@ -152,6 +167,11 @@ class ChatEngine:
                 )
             )
             for outcome in outcomes:
+                if outcome.name in proposing and not outcome.is_error:
+                    # The seal is what makes a proposal executable: it never reaches the AI.
+                    prepared = PreparedOperation.model_validate_json(outcome.content)
+                    proposals.append(prepared)
+                    outcome.content = prepared.model_dump_json(exclude={"seal"})
                 yield ToolFinishedEvent(
                     id=outcome.call_id,
                     name=outcome.name,
@@ -162,12 +182,16 @@ class ChatEngine:
         raise TooManyStepsError
 
     @staticmethod
-    async def _context(client: Client) -> str:
+    async def _context(client: Client, changes: Sequence[Any]) -> str:
         result = await client.call_tool(CONTEXT_TOOL, {})
         if result.is_error:
             raise OdooUnavailableError(_error_text(result.content))
         facts = json.dumps(result.structured_content, ensure_ascii=False)
-        return f"<context>\n{facts}\n</context>"
+        context = f"<context>\n{facts}\n</context>"
+        if changes:
+            states = json.dumps(changes, ensure_ascii=False)
+            context += f"\n<proposed_changes>\n{states}\n</proposed_changes>"
+        return context
 
     @staticmethod
     async def _run(client: Client, call: ToolCall, *, allowed: bool) -> ToolOutcome:
@@ -202,7 +226,7 @@ def _sources(*groups: Sequence[Message]) -> list[str]:
     for group in groups:
         for message in group:
             if isinstance(message, UserMessage):
-                texts.append(message.text)
+                texts += [message.text, message.context]
             elif isinstance(message, ToolMessage):
                 texts += [result.content for result in message.results if not result.is_error]
     return texts
