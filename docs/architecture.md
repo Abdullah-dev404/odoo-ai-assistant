@@ -130,6 +130,26 @@ React UI --> FastAPI (login, roles, rate limits, history, audit log)
   changes are made on the command line, so it cannot say which person made them.
 - **Database upgrades** are Alembic migrations, run at start. A test compares them with the models.
 
+## Deployment
+
+`compose.yaml` runs four containers. Only `web` has open ports.
+
+| Container | Holds | Networks |
+|---|---|---|
+| `web` (Caddy) | the built interface and the HTTPS certificate | edge |
+| `backend` | the AI key, users and conversations | edge, private |
+| `mcp` | the Odoo key | private |
+| `backup` | daily copies of the database | none |
+
+- All run with a read-only file system and without extra privileges; the Python ones not as root.
+- Python packages are installed from `requirements.lock`, which pins every package with its hash.
+  After changing `requirements.txt`, run the command at the top of that file.
+- Stopping waits up to two minutes, so that a confirmed change can finish. If the backend dies
+  during one, the change is marked "unknown" at the next start instead of being sent again.
+- SQLite suits a few users on one server. For PostgreSQL, set `DATABASE_URL` in `compose.yaml`, add
+  the `asyncpg` driver, back up with `pg_dump`, and add triggers that protect the audit log: the
+  present ones are for SQLite. This has not been tested.
+
 ## Web interface
 
 `frontend/` is React and TypeScript. It talks only to `/api` on its own origin: no outside fonts,

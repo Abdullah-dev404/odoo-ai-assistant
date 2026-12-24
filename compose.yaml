@@ -1,0 +1,143 @@
+# Production deployment; see "Install on a server" in the README.
+# Each service gets only the settings it needs: the Odoo key never reaches the web backend,
+# and the AI key never reaches the MCP server.
+
+name: odoo-ai-assistant
+
+x-service: &service
+  restart: unless-stopped
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "5" }
+
+x-python: &python
+  <<: *service
+  build: ./backend
+  image: odoo-ai-assistant-backend
+  tmpfs: ["/tmp:mode=1777"]
+  mem_limit: 768m
+  pids_limit: 200
+
+services:
+  web:
+    <<: *service
+    build: ./frontend
+    image: odoo-ai-assistant-web
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN:?Set SITE_DOMAIN in .env, such as assistant.example.com}
+    cap_add: [NET_BIND_SERVICE]
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes: ["certificates:/data", "caddy-config:/config"]
+    networks: [edge]
+    mem_limit: 256m
+    depends_on:
+      backend: { condition: service_healthy }
+
+  backend:
+    <<: *python
+    # One worker on purpose: limits and running answers are kept in memory.
+    # Only Caddy and the MCP server can reach this port, so forwarded addresses can be trusted.
+    command:
+      - uvicorn
+      - --factory
+      - app.main:create_app
+      - --host=0.0.0.0
+      - --port=8000
+      - --proxy-headers
+      - --forwarded-allow-ips=*
+      - --timeout-graceful-shutdown=20
+    environment:
+      APP_ENV: production
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      MCP_URL: http://mcp:8100/mcp
+      MCP_SERVICE_TOKEN: ${MCP_SERVICE_TOKEN:?Set MCP_SERVICE_TOKEN in .env}
+      AI_PROVIDER: ${AI_PROVIDER:-claude}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      CLAUDE_MODEL: ${CLAUDE_MODEL:-}
+      CLAUDE_EFFORT: ${CLAUDE_EFFORT:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-}
+      DATABASE_URL: sqlite+aiosqlite:////data/app.db
+      SESSION_HOURS: ${SESSION_HOURS:-}
+      WEB_ALLOWED_HOSTS: ${SITE_DOMAIN},127.0.0.1
+      QUESTIONS_PER_MINUTE: ${QUESTIONS_PER_MINUTE:-}
+      QUESTIONS_PER_DAY: ${QUESTIONS_PER_DAY:-}
+    volumes: ["data:/data"]
+    networks: [edge, private]
+    # Time to finish a change in Odoo that was already confirmed.
+    stop_grace_period: 2m
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request as r; r.urlopen('http://127.0.0.1:8000/health', timeout=3)
+      start_period: 30s
+      start_interval: 1s
+      interval: 30s
+      timeout: 5s
+    depends_on:
+      mcp: { condition: service_healthy }
+
+  mcp:
+    <<: *python
+    command:
+      - uvicorn
+      - --factory
+      - app.mcp.server:create_mcp_app
+      - --host=0.0.0.0
+      - --port=8100
+    environment:
+      APP_ENV: production
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      ODOO_URL: ${ODOO_URL:?Set ODOO_URL in .env}
+      ODOO_DATABASE: ${ODOO_DATABASE:?Set ODOO_DATABASE in .env}
+      ODOO_API_KEY: ${ODOO_API_KEY:?Set ODOO_API_KEY in .env}
+      ODOO_API_KEY_EXPIRES_ON: ${ODOO_API_KEY_EXPIRES_ON:-}
+      ODOO_TIMEOUT_SECONDS: ${ODOO_TIMEOUT_SECONDS:-}
+      ODOO_ALLOW_WRITES: ${ODOO_ALLOW_WRITES:-false}
+      MCP_SERVICE_TOKEN: ${MCP_SERVICE_TOKEN:?Set MCP_SERVICE_TOKEN in .env}
+      MCP_ALLOWED_HOSTS: mcp:8100
+    networks: [private]
+    stop_grace_period: 2m
+    healthcheck:
+      # Without the token the server must answer 401: it is up, and it is closed.
+      test:
+        - CMD
+        - python
+        - -c
+        - "import http.client as h; c = h.HTTPConnection('127.0.0.1', 8100, timeout=3); c.request('GET', '/mcp'); raise SystemExit(c.getresponse().status != 401)"
+      start_period: 30s
+      start_interval: 1s
+      interval: 30s
+      timeout: 5s
+
+  backup:
+    <<: *python
+    command: [python, -m, app.backup, daily, --keep=14]
+    environment:
+      DATABASE_URL: sqlite+aiosqlite:////data/app.db
+    volumes: ["data:/data", "backups:/backups"]
+    network_mode: none
+    healthcheck:
+      test: [CMD, python, -m, app.backup, check]
+      start_period: 30s
+      start_interval: 2s
+      interval: 1h
+      timeout: 10s
+    depends_on:
+      backend: { condition: service_healthy }
+
+networks:
+  edge: {}
+  private: {}
+
+volumes:
+  data: {}
+  backups: {}
+  certificates: {}
+  caddy-config: {}

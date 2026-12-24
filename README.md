@@ -3,9 +3,10 @@
 A personal chatbot for Odoo Accounting. Target: Odoo 20 on Odoo Online, through the JSON-2 API.
 See [docs/architecture.md](docs/architecture.md) for the design.
 
-**Status:** Phases 1-9 of 10 are done: the assistant answers questions in the browser and, if you
-switch it on, makes changes that you confirm. Until Phase 10 adds the HTTPS deployment, keep the
-backend on your own machine (`127.0.0.1`).
+It answers questions in the browser and, if you switch it on, makes changes that you confirm.
+
+- **On a server:** do step 1, then [Install on a server](#install-on-a-server).
+- **On your own computer, for development:** follow steps 1 to 6.
 
 ## 1. Prepare Odoo
 
@@ -163,3 +164,86 @@ docker run -d --name it-odoo --network odoo-it -p 127.0.0.1:18069:8069 -e HOST=i
 Create the user and keys as in step 1, export the `ODOO_TEST_*` variables listed in
 `.env.example`, and run `pytest` again. `test_live_operations.py` **writes** to that database: it
 creates and posts bills, payments and entries.
+
+## Install on a server
+
+You need a Linux server with Docker (Compose 2.24 or later), about 2 GB of memory, and a domain
+name whose DNS points to it. Ports 80 and 443 must be open, and nothing else may use them. Caddy
+gets and renews the HTTPS certificate itself.
+
+**1. Get the code and fill in the settings.**
+
+```bash
+git clone https://github.com/Abdullah-dev404/odoo-ai-assistant.git && cd odoo-ai-assistant
+```
+
+```bash
+cp .env.example .env && chmod 600 .env && nano .env
+```
+
+Fill in `SITE_DOMAIN`, `ODOO_URL`, `ODOO_DATABASE`, `ODOO_API_KEY`, `ODOO_API_KEY_EXPIRES_ON`,
+`MCP_SERVICE_TOKEN` (from `openssl rand -hex 32`) and `ANTHROPIC_API_KEY`. Leave
+`ODOO_ALLOW_WRITES=false` for now.
+
+**2. Start it.**
+
+```bash
+docker compose up -d --build --wait
+```
+
+**3. Check Odoo and the AI, then create your user.** The AI check asks 11 billed questions.
+
+```bash
+docker compose exec mcp python -m app.check_odoo
+```
+
+```bash
+docker compose exec backend python -m app.check_ai
+```
+
+```bash
+docker compose exec backend python -m app.users add amina --role accountant
+```
+
+Open `https://` followed by your domain and log in. Compare a few figures with Odoo before you rely
+on them. To allow changes, see step 5 above, then run `docker compose up -d` again.
+
+### Look after it
+
+| Task | Command |
+|---|---|
+| Update | `git pull && docker compose up -d --build --wait` |
+| Apply a change in `.env`, such as a new Odoo key | `docker compose up -d` |
+| See problems | `docker compose ps` and `docker compose logs --tail 100` |
+| See who changed what | `docker compose exec backend python -m app.audit_log 20` |
+| Manage users | `docker compose exec backend python -m app.users list` |
+| Back up now | `docker compose exec backup python -m app.backup now` |
+
+Replace the Odoo key before it expires (90 days at most), or the assistant stops working.
+Never run `docker compose down -v`: `-v` deletes the conversations, the audit log and the backups.
+
+### Backups
+
+A backup of the users, conversations and audit log is made every day, and the newest 14 are kept.
+Your accounting data is in Odoo and is not part of it. The backups are on the same server, so copy
+them somewhere else regularly, together with `.env`, and protect both: they are confidential.
+
+```bash
+docker compose cp backup:/backups ./backups
+```
+
+To restore, pick a name from `docker compose exec backup python -m app.backup list`, then:
+
+```bash
+docker compose stop backend
+```
+
+```bash
+docker compose run --rm --no-deps backup python -m app.backup restore NAME
+```
+
+```bash
+docker compose up -d --wait
+```
+
+The database that is replaced is kept among the backups.

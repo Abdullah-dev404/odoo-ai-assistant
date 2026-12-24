@@ -1,0 +1,30 @@
+{
+	admin off
+}
+
+{$SITE_DOMAIN} {
+	header {
+		-Server
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		X-Frame-Options DENY
+	}
+
+	handle /api/* {
+		# Caddy replaces any X-Forwarded-For a client sends, so the login limits see real addresses.
+		reverse_proxy backend:8000 {
+			# Wait while the backend restarts. Only requests it never received are sent again.
+			lb_try_duration 20s
+		}
+	}
+
+	handle {
+		root * /srv
+		encode zstd gzip
+		header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+		header Cache-Control no-cache
+		header /assets/* Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+}
