@@ -1,5 +1,8 @@
 from pathlib import Path
 
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import Connection
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -9,7 +12,15 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from app.config import DatabaseSettings
-from app.db.models import Base
+
+MIGRATIONS = Path(__file__).parent / "migrations"
+
+
+def _upgrade(connection: Connection) -> None:
+    config = Config()
+    config.set_main_option("script_location", str(MIGRATIONS))
+    config.attributes["connection"] = connection
+    command.upgrade(config, "head")
 
 
 class Database:
@@ -20,14 +31,14 @@ class Database:
             self._engine, expire_on_commit=False
         )
 
-    async def create_tables(self) -> None:
-        """Create what is missing. Existing tables and their data are left alone."""
+    async def migrate(self) -> None:
+        """Create the database or bring it up to date. Existing data is kept."""
         file = self._url.database if self._url.get_backend_name() == "sqlite" else None
         if file and file != ":memory:":
             # Chat history quotes accounting data: keep other users of this machine out.
             Path(file).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         async with self._engine.begin() as connection:
-            await connection.run_sync(Base.metadata.create_all)
+            await connection.run_sync(_upgrade)
 
     async def close(self) -> None:
         await self._engine.dispose()

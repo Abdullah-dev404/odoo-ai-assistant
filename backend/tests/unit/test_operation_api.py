@@ -18,6 +18,7 @@ from sqlalchemy.exc import DatabaseError
 
 from app.db.models import AuditEntry, Operation, utc_now
 from app.main import create_app
+from app.security.permissions import Role
 from app.services.operations import common
 from app.services.operations.service import OperationService
 from tests.unit.changing_odoo import ChangingOdoo
@@ -77,7 +78,7 @@ def client(
     app = create_app(web_settings(tmp_path), ai, switch)
     with TestClient(app) as test_client:
         for name in ("amina", "bilal"):
-            asyncio.run(app.state.services.auth.create_user(name, PASSWORD))
+            asyncio.run(app.state.services.auth.create_user(name, PASSWORD, Role.ACCOUNTANT))
         login(test_client)
         yield test_client
 
@@ -111,7 +112,10 @@ def in_database(client: TestClient, statement: Any) -> Any:
 
 
 def events_logged(client: TestClient) -> list[str]:
-    rows = in_database(client, select(AuditEntry.event).order_by(AuditEntry.id))
+    rows = in_database(
+        client,
+        select(AuditEntry.event).where(AuditEntry.operation_id != "").order_by(AuditEntry.id),
+    )
     return [row[0] for row in rows]
 
 

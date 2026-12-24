@@ -19,7 +19,7 @@ const EXAMPLES = [
 const idFromAddress = () => /^#\/c\/([\w-]+)$/.exec(location.hash)?.[1] ?? null;
 
 interface Props {
-  username: string;
+  user: api.User;
   theme: ReturnType<typeof useTheme>;
   onLoggedOut: () => void;
 }
@@ -29,7 +29,7 @@ type Pending =
   | { type: "logout" }
   | { type: "delete"; conversation: api.ConversationInfo };
 
-export function Chat({ username, theme, onLoggedOut }: Props) {
+export function Chat({ user, theme, onLoggedOut }: Props) {
   const [conversations, setConversations] = useState<api.ConversationInfo[]>([]);
   const [activeId, setActiveId] = useState(idFromAddress);
   const [saved, setSaved] = useState<Item[]>([]);
@@ -235,7 +235,7 @@ export function Chat({ username, theme, onLoggedOut }: Props) {
     <Sidebar
       conversations={conversations}
       activeId={activeId}
-      username={username}
+      username={user.username}
       theme={theme}
       onOpen={(id) => {
         if (id && id === activeId) setMenu(false);
@@ -285,8 +285,10 @@ export function Chat({ username, theme, onLoggedOut }: Props) {
               <div className="my-auto">
                 <h1 className="text-2xl font-semibold">What do you want to know?</h1>
                 <p className="mt-1 text-soft">
-                  Answers come from your Odoo accounting. Changes are only made after you confirm
-                  them.
+                  Answers come from your Odoo accounting.{" "}
+                  {user.role === "viewer"
+                    ? "You can look things up, but not change them."
+                    : "Changes are only made after you confirm them."}
                 </p>
                 <ul className="mt-5 grid gap-2 sm:grid-cols-2">
                   {EXAMPLES.map((example) => (

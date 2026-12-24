@@ -1,6 +1,7 @@
 """Users, logins, chat history, proposed changes and the audit log.
 
 Accounting data stays in Odoo, except what a chat, a proposal or the audit log quotes.
+After a change here, add a migration in app/db/migrations/versions.
 """
 
 import uuid
@@ -8,8 +9,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import (
-    DDL,
     JSON,
+    Boolean,
     DateTime,
     Dialect,
     ForeignKey,
@@ -17,7 +18,7 @@ from sqlalchemy import (
     Text,
     TypeDecorator,
     UniqueConstraint,
-    event,
+    true,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -46,6 +47,8 @@ class User(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     username: Mapped[str] = mapped_column(String(64), unique=True)
     password_hash: Mapped[str] = mapped_column(String(255))
+    role: Mapped[str] = mapped_column(String(16), server_default="viewer")
+    active: Mapped[bool] = mapped_column(Boolean, server_default=true())
     created_at: Mapped[datetime] = mapped_column(default=utc_now)
 
 
@@ -101,22 +104,17 @@ class Operation(Base):
 
 
 class AuditEntry(Base):
-    """Who prepared, confirmed or cancelled what, and how it ended. Rows are only ever added."""
+    """Changes in Odoo, logins and user management. Rows are only ever added.
+
+    `operation` is the kind of change, "login" or "user". Triggers refuse updates and deletions.
+    """
 
     __tablename__ = "audit_log"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     at: Mapped[datetime] = mapped_column(default=utc_now)
     user_id: Mapped[int] = mapped_column(index=True)
-    operation_id: Mapped[str] = mapped_column(String(36), index=True)
+    operation_id: Mapped[str] = mapped_column(String(36), index=True, default="")
     operation: Mapped[str] = mapped_column(String(64))
     event: Mapped[str] = mapped_column(String(16))
     details: Mapped[dict[str, Any]]
-
-
-for _change in ("UPDATE", "DELETE"):
-    _trigger = DDL(  # type: ignore[no-untyped-call]
-        f"CREATE TRIGGER audit_log_no_{_change.lower()} BEFORE {_change} ON audit_log "
-        "BEGIN SELECT RAISE(ABORT, 'the audit log cannot be changed'); END"
-    )
-    event.listen(AuditEntry.__table__, "after_create", _trigger.execute_if(dialect="sqlite"))

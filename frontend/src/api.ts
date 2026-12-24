@@ -92,9 +92,14 @@ async function json<T>(path: string, init?: RequestInit): Promise<T> {
   return (await (await request(path, init)).json()) as T;
 }
 
-export const me = () => json<{ username: string }>("/api/auth/me");
+export interface User {
+  username: string;
+  role: "viewer" | "drafter" | "accountant";
+}
+
+export const me = () => json<User>("/api/auth/me");
 export const login = (username: string, password: string) =>
-  json<{ username: string }>("/api/auth/login", {
+  json<User>("/api/auth/login", {
     method: "POST",
     body: JSON.stringify({ username, password }),
   });

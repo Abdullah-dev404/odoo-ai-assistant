@@ -6,14 +6,14 @@ import { useTheme } from "./useTheme";
 
 export function App() {
   const theme = useTheme();
-  const [username, setUsername] = useState<string | null>(null);
+  const [user, setUser] = useState<api.User | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "offline">("loading");
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     api.me().then(
       (user) => {
-        setUsername(user.username);
+        setUser(user);
         setState("ready");
       },
       (error: unknown) => {
@@ -38,6 +38,6 @@ export function App() {
         </div>
       </main>
     );
-  if (username === null) return <Login onLogin={setUsername} />;
-  return <Chat username={username} theme={theme} onLoggedOut={() => setUsername(null)} />;
+  if (user === null) return <Login onLogin={setUser} />;
+  return <Chat user={user} theme={theme} onLoggedOut={() => setUser(null)} />;
 }

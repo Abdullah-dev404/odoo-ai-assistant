@@ -8,6 +8,7 @@ from app.chat.history import ChatHistory
 from app.chat.operations import OperationDesk
 from app.db.models import Conversation, User
 from app.security.auth import AuthService
+from app.security.limits import LoginGuard, UsageLimits
 
 SESSION_COOKIE = "session"
 
@@ -18,7 +19,19 @@ class Services:
     history: ChatHistory
     engine: ChatEngine
     operations: OperationDesk
+    usage: UsageLimits
+    logins: LoginGuard = field(default_factory=LoginGuard)
     busy: set[str] = field(default_factory=set)  # conversations being answered right now
+
+
+def too_many(reason: str, seconds: int) -> HTTPException:
+    minutes = -(-seconds // 60)
+    when = f"{seconds} seconds" if seconds < 60 else f"{minutes} minute{'s' * (minutes > 1)}"
+    return HTTPException(
+        status.HTTP_429_TOO_MANY_REQUESTS,
+        f"{reason} Try again in {when}.",
+        headers={"Retry-After": str(seconds)},
+    )
 
 
 def get_services(request: Request) -> Services:

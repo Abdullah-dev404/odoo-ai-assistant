@@ -13,7 +13,7 @@ from app.db.session import Database
 
 async def _run(limit: int) -> None:
     database = Database(DatabaseSettings())
-    await database.create_tables()
+    await database.migrate()
     async with database.session() as session:
         rows = await session.execute(
             select(AuditEntry, User.username)
@@ -24,7 +24,7 @@ async def _run(limit: int) -> None:
         for entry, username in reversed(rows.all()):
             details = json.dumps(entry.details, ensure_ascii=False)
             print(
-                f"{entry.at:%Y-%m-%d %H:%M:%S} UTC  {username}  {entry.event}  "
+                f"{entry.at:%Y-%m-%d %H:%M:%S} UTC  {username or '-'}  {entry.event}  "
                 f"{entry.operation}  {entry.operation_id}\n    {details}"
             )
     await database.close()

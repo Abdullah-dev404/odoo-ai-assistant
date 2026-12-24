@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.ai.factory import create_provider
 from app.ai.provider import AiProvider
@@ -20,6 +21,8 @@ from app.config import WebSettings
 from app.db.session import Database
 from app.mcp.client import connect as connect_mcp
 from app.security.auth import AuthService
+from app.security.limits import UsageLimits
+from app.security.web import WebSecurityMiddleware
 
 
 def create_app(
@@ -36,7 +39,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        await database.create_tables()
+        await database.migrate()
         await desk.recover()
         yield
         await desk.finish_running()
@@ -51,12 +54,16 @@ def create_app(
         openapi_url="/openapi.json" if docs else None,
         lifespan=lifespan,
     )
+    hosts = [host.strip() for host in settings.web_allowed_hosts.split(",") if host.strip()]
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)
+    app.add_middleware(WebSecurityMiddleware, https=settings.app_env == "production")
     app.state.settings = settings
     app.state.services = Services(
         auth=AuthService(database, settings.session_hours),
         history=ChatHistory(database),
         engine=ChatEngine(ai, open_mcp),
         operations=desk,
+        usage=UsageLimits(settings.questions_per_minute, settings.questions_per_day),
     )
     app.include_router(auth.router)
     app.include_router(chat.router)

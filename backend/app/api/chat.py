@@ -12,10 +12,18 @@ from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from app.ai.messages import AssistantMessage, Message, UserMessage
 from app.ai.provider import AiError
-from app.api.dependencies import ConversationDep, Services, ServicesDep, UserDep, find_conversation
+from app.api.dependencies import (
+    ConversationDep,
+    Services,
+    ServicesDep,
+    UserDep,
+    find_conversation,
+    too_many,
+)
 from app.chat.engine import AnswerEvent, TextEvent, ToolFinishedEvent, ToolStartedEvent
 from app.chat.operations import OperationView
-from app.db.models import Conversation
+from app.db.models import Conversation, User
+from app.security.permissions import changes_allowed
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["chat"])
@@ -124,6 +132,8 @@ async def _open_conversation(
     question: Question, user: UserDep, services: ServicesDep
 ) -> AsyncIterator[Conversation | None]:
     """Runs before the stream starts, so that problems still get a proper HTTP status."""
+    if seconds := services.usage.question(user.id):
+        raise too_many("You have reached the limit of questions.", seconds)
     if question.conversation_id is None:
         yield None
         return
@@ -139,7 +149,7 @@ async def _open_conversation(
 
 async def _produce(
     question: Question,
-    user_id: int,
+    user: User,
     services: Services,
     conversation: Conversation | None,
     queue: asyncio.Queue[StreamEvent],
@@ -148,13 +158,15 @@ async def _produce(
     try:
         history = await services.history.messages(conversation) if conversation else []
         changes = await services.operations.summary(conversation) if conversation else []
-        async with aclosing(services.engine.ask(history, question.message, changes)) as events:
+        async with aclosing(
+            services.engine.ask(history, question.message, changes, changes_allowed(user.role))
+        ) as events:
             async for event in events:
                 if not isinstance(event, AnswerEvent):
                     queue.put_nowait(event)
                     continue
                 saved = await services.history.save_turn(
-                    user_id, conversation, event.messages, event.proposals
+                    user.id, conversation, event.messages, event.proposals
                 )
                 queue.put_nowait(
                     DoneEvent(
@@ -182,7 +194,7 @@ async def _start_turn(
     promise that when the client disconnects in the middle.
     """
     queue: asyncio.Queue[StreamEvent] = asyncio.Queue()
-    task = asyncio.create_task(_produce(question, user.id, services, conversation, queue))
+    task = asyncio.create_task(_produce(question, user, services, conversation, queue))
     try:
         yield queue
     finally:

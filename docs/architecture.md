@@ -111,6 +111,25 @@ React UI --> FastAPI (login, roles, rate limits, history, audit log)
 - **Not offered:** deleting, resetting posted entries to draft, creating contacts, and payments
   without an invoice. Posted entries are corrected by reversal.
 
+## Security of the web backend
+
+- **Roles** (`app/security/permissions.py`) decide which changes a user may prepare; the AI is not
+  even shown the other tools. The role is checked again at Confirm. A kind of change that is not
+  listed there is allowed to nobody.
+- **Logins.** 5 wrong passwords per name and address, 20 per address and 50 per name in 15 minutes.
+  The last one is high, because anyone could use it to lock a user out for a while.
+- **Other websites.** Requests that change something must come from the app's own origin
+  (`Origin`, `Sec-Fetch-Site`), on top of the SameSite=Strict cookie. `WEB_ALLOWED_HOSTS` limits
+  the host names. Bodies over 64 KB are refused.
+- **One process.** Limits and "one answer at a time" are kept in memory. Run a single backend worker,
+  or move them to a shared store first.
+- **Hostile text in Odoo.** A contact name or description could try to instruct the AI. It could at
+  worst mislead an answer or prepare a wrong proposal: only a click executes, and the card shows
+  data read from Odoo.
+- **Audit log** also records logins, lockouts, refused confirmations and changes to users. User
+  changes are made on the command line, so it cannot say which person made them.
+- **Database upgrades** are Alembic migrations, run at start. A test compares them with the models.
+
 ## Web interface
 
 `frontend/` is React and TypeScript. It talks only to `/api` on its own origin: no outside fonts,

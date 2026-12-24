@@ -1,7 +1,7 @@
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field, SecretStr
 
-from app.api.dependencies import SESSION_COOKIE, ServicesDep, TokenDep, UserDep
+from app.api.dependencies import SESSION_COOKIE, ServicesDep, TokenDep, UserDep, too_many
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -13,17 +13,22 @@ class Credentials(BaseModel):
 
 class UserInfo(BaseModel):
     username: str
+    role: str
 
 
 @router.post("/login")
 async def login(
     credentials: Credentials, request: Request, response: Response, services: ServicesDep
 ) -> UserInfo:
-    result = await services.auth.login(
-        credentials.username, credentials.password.get_secret_value()
-    )
+    name, address = credentials.username, request.client.host if request.client else None
+    if seconds := services.logins.start(name, address):
+        raise too_many("Too many failed logins.", seconds)
+    result = await services.auth.login(name, credentials.password.get_secret_value(), address)
     if result is None:
+        if services.logins.is_last_attempt(name, address):
+            await services.auth.record_lockout(name, address)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Wrong user name or password.")
+    services.logins.succeeded(name, address)
     user, token = result
     response.set_cookie(
         SESSION_COOKIE,
@@ -33,7 +38,7 @@ async def login(
         samesite="strict",  # other websites cannot act in the user's name
         secure=request.app.state.settings.app_env == "production",
     )
-    return UserInfo(username=user.username)
+    return UserInfo(username=user.username, role=user.role)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
@@ -45,4 +50,4 @@ async def logout(response: Response, services: ServicesDep, token: TokenDep = No
 
 @router.get("/me")
 async def me(user: UserDep) -> UserInfo:
-    return UserInfo(username=user.username)
+    return UserInfo(username=user.username, role=user.role)

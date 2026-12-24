@@ -3,7 +3,7 @@ import * as api from "../api";
 
 const FIELD = "mt-1 w-full rounded-lg border border-line bg-page px-3 py-2 text-base";
 
-export function Login({ onLogin }: { onLogin: (username: string) => void }) {
+export function Login({ onLogin }: { onLogin: (user: api.User) => void }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -14,7 +14,7 @@ export function Login({ onLogin }: { onLogin: (username: string) => void }) {
     setError("");
     try {
       const user = await api.login(String(form.get("username")), String(form.get("password")));
-      onLogin(user.username);
+      onLogin(user);
     } catch (reason) {
       setError(reason instanceof api.ApiError ? reason.message : "Something went wrong.");
       setBusy(false);

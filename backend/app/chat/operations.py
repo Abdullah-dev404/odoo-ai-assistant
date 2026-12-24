@@ -7,7 +7,7 @@ repeated request can never run it twice. Every step is written to the audit log.
 import asyncio
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import datetime
 from typing import Any, Literal, cast
 
@@ -30,6 +30,10 @@ UNKNOWN = (
 NOT_REACHED = "The accounting service cannot be reached. Nothing was changed. Ask for it again."
 
 Status = Literal["pending", "expired", "cancelled", "executing", "done", "failed", "unknown"]
+
+
+class ChangeNotAllowedError(Exception):
+    pass
 
 
 class OperationView(BaseModel):
@@ -126,7 +130,18 @@ class OperationDesk:
                 session.add(_audit(row, "cancelled"))
             return _view(row) if row else None
 
-    async def confirm(self, user_id: int, operation_id: str) -> OperationView | None:
+    async def confirm(
+        self, user_id: int, operation_id: str, allowed_changes: Collection[str]
+    ) -> OperationView | None:
+        """Raises ChangeNotAllowedError if the user's role has changed since it was prepared."""
+        async with self._db.session.begin() as session:
+            mine = (Operation.id == operation_id, Operation.user_id == user_id)
+            found = (await session.scalars(select(Operation).where(*mine))).one_or_none()
+            denied = found is not None and found.name not in allowed_changes
+            if found and denied:
+                session.add(_audit(found, "denied"))
+        if denied:
+            raise ChangeNotAllowedError
         async with self._db.session.begin() as session:
             row, taken = await self._take(session, user_id, operation_id, "executing")
             if row is None:

@@ -21,7 +21,7 @@ let calls: { route: string; body: unknown }[];
 beforeEach(() => {
   calls = [];
   routes = {
-    "GET /api/auth/me": () => json({ username: "amina" }),
+    "GET /api/auth/me": () => json({ username: "amina", role: "accountant" }),
     "GET /api/conversations": () => json([CASH]),
     "GET /api/conversations/c1": () => json({ ...CASH, messages: SAVED, operations: [] }),
   };
@@ -43,7 +43,7 @@ it("asks for a login and explains a wrong password", async () => {
   await userEvent.type(await screen.findByLabelText("User name"), "amina");
   await userEvent.type(screen.getByLabelText("Password"), "secret{Enter}");
   expect(await screen.findByRole("alert")).toHaveTextContent("Wrong user name or password.");
-  routes["POST /api/auth/login"] = () => json({ username: "amina" });
+  routes["POST /api/auth/login"] = () => json({ username: "amina", role: "accountant" });
   await userEvent.click(screen.getByRole("button", { name: "Log in" }));
   expect(await input()).toBeVisible();
 });
@@ -217,4 +217,21 @@ it("asks the server what happened when the answer to Confirm is lost", async () 
   await userEvent.click(await screen.findByRole("button", { name: "Confirm" }));
   expect(await screen.findByText(/Not done. Locked/)).toBeVisible();
   expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+});
+
+it("tells a viewer that nothing can be changed", async () => {
+  routes["GET /api/auth/me"] = () => json({ username: "amina", role: "viewer" });
+  render(<App />);
+  expect(await screen.findByText(/You can look things up, but not change them/)).toBeVisible();
+});
+
+it("explains a refused confirmation and leaves the change undone", async () => {
+  history.replaceState(null, "", "/#/c/c1");
+  routes["GET /api/conversations/c1"] = withProposal(operation("pending"));
+  routes["POST /api/operations/p1/confirm"] = () =>
+    json({ detail: "Your role does not allow this change." }, 403);
+  render(<App />);
+  await userEvent.click(await screen.findByRole("button", { name: "Confirm" }));
+  expect(await screen.findByText("Your role does not allow this change.")).toBeVisible();
+  expect(screen.queryByText(/^Done:/)).toBeNull();
 });

@@ -27,6 +27,8 @@ def web_settings(folder: Path, **extra: Any) -> WebSettings:
         "database_url": f"sqlite+aiosqlite:///{folder / 'data' / 'app.db'}",
         "anthropic_api_key": "unused",
         "mcp_service_token": "t" * 32,
+        "web_allowed_hosts": "testserver,test,127.0.0.1",
+        "questions_per_minute": 100,
     }
     return WebSettings(_env_file=None, **(values | extra))
 
@@ -79,7 +81,7 @@ def test_login_and_logout(client: TestClient) -> None:
     response = client.post("/api/auth/login", json={"username": " Amina", "password": PASSWORD})
     cookie = response.headers["set-cookie"].lower()
     assert "httponly" in cookie and "samesite=strict" in cookie
-    assert client.get("/api/auth/me").json() == {"username": "amina"}
+    assert client.get("/api/auth/me").json() == {"username": "amina", "role": "viewer"}
 
     token = client.cookies["session"]
     client.post("/api/auth/logout")

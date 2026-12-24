@@ -3,7 +3,7 @@
 import asyncio
 import json
 import logging
-from collections.abc import AsyncGenerator, Callable, Iterator, Sequence
+from collections.abc import AsyncGenerator, Callable, Collection, Iterator, Sequence
 from contextlib import AbstractAsyncContextManager
 from typing import Any, Literal
 
@@ -90,15 +90,20 @@ class ChatEngine:
         self._connect = connect
 
     async def ask(
-        self, history: Sequence[Message], question: str, changes: Sequence[Any] = ()
+        self,
+        history: Sequence[Message],
+        question: str,
+        changes: Sequence[Any] = (),
+        allowed_changes: Collection[str] = (),
     ) -> AsyncGenerator[Event]:
         """Answer one question. Raises AiError; a failed turn leaves nothing to save.
 
         `changes` tells the AI what became of the changes proposed earlier in the conversation.
+        `allowed_changes` names the changes that this user may prepare.
         """
         try:
             async with self._connect() as client:
-                async for event in self._turn(client, history, question, changes):
+                async for event in self._turn(client, history, question, changes, allowed_changes):
                     yield event
         except AiError:
             raise
@@ -113,13 +118,21 @@ class ChatEngine:
             raise (ToolsUnavailableError if offline else AiError) from exc
 
     async def _turn(
-        self, client: Client, history: Sequence[Message], question: str, changes: Sequence[Any]
+        self,
+        client: Client,
+        history: Sequence[Message],
+        question: str,
+        changes: Sequence[Any],
+        allowed_changes: Collection[str],
     ) -> AsyncGenerator[Event]:
         # Only tools marked read-only are offered, and only offered tools are ever run.
         listed = [
             tool
             for tool in (await client.list_tools()).tools
-            if tool.annotations and tool.annotations.read_only_hint and tool.name != CONTEXT_TOOL
+            if tool.annotations
+            and tool.annotations.read_only_hint
+            and tool.name != CONTEXT_TOOL
+            and (not (tool.meta or {}).get("proposal") or tool.name in allowed_changes)
         ]
         proposing = {tool.name for tool in listed if (tool.meta or {}).get("proposal")}
         proposals: list[PreparedOperation] = []

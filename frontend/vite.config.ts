@@ -7,7 +7,8 @@ export default defineConfig({
   server: {
     host: "127.0.0.1",
     // The browser talks to one origin only, as it will in production.
-    proxy: { "/api": "http://127.0.0.1:8000" },
+    // The backend compares Origin with Host, so the proxy must pass Host on unchanged.
+    proxy: { "/api": { target: "http://127.0.0.1:8000", changeOrigin: false } },
   },
   test: { environment: "jsdom", setupFiles: "./src/test/setup.ts" },
 });

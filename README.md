@@ -3,8 +3,8 @@
 A personal chatbot for Odoo Accounting. Target: Odoo 20 on Odoo Online, through the JSON-2 API.
 See [docs/architecture.md](docs/architecture.md) for the design.
 
-**Status:** Phases 1-8 of 10 are done: the assistant answers questions in the browser and, if you
-switch it on, makes changes that you confirm. Until Phase 9 adds rate limits and roles, keep the
+**Status:** Phases 1-9 of 10 are done: the assistant answers questions in the browser and, if you
+switch it on, makes changes that you confirm. Until Phase 10 adds the HTTPS deployment, keep the
 backend on your own machine (`127.0.0.1`).
 
 ## 1. Prepare Odoo
@@ -70,9 +70,30 @@ question. With the MCP server from step 3 running:
 The web backend has logins and saved conversations. Create a user before you log in:
 
 ```bash
-.venv/bin/python -m app.create_user amina                   # asks for a password
+.venv/bin/python -m app.users add amina --role accountant   # asks for a password
 .venv/bin/uvicorn --factory app.main:create_app --port 8000
 ```
+
+Each user has a role. New users are viewers unless you say otherwise, and so are users created
+before roles existed.
+
+| Role | Look things up | Drafts: create, change, cancel | Post, pay, reverse, reconcile |
+|---|---|---|---|
+| `viewer` | yes | no | no |
+| `drafter` | yes | yes | no |
+| `accountant` | yes | yes | yes |
+
+```bash
+.venv/bin/python -m app.users list
+.venv/bin/python -m app.users role amina drafter            # takes effect at once
+.venv/bin/python -m app.users password amina                # also ends the user's logins
+.venv/bin/python -m app.users disable amina
+```
+
+Five wrong passwords block that name at that address for 15 minutes. Questions are limited per user
+with `QUESTIONS_PER_MINUTE` and `QUESTIONS_PER_DAY` in `.env`, because each one is billed. Restarting
+the backend resets these counters. The database is upgraded when the backend starts; back up
+`data/app.db` before you install a new version.
 
 In development, http://127.0.0.1:8000/docs lists its endpoints.
 
@@ -106,7 +127,7 @@ a duplicate of your database first.
 - If the outcome is **not certain**, look in Odoo before you try again.
 - Contacts, products and accounts are not created, and nothing is ever deleted. Bank statement
   lines are matched in Odoo's own bank reconciliation screen.
-- The terminal chat can prepare changes but not confirm them.
+- Your chat user needs the role `drafter` or `accountant`. The terminal chat only reads.
 
 See who prepared, confirmed or cancelled what, and how it ended:
 
@@ -124,6 +145,9 @@ See who prepared, confirmed or cancelled what, and how it ended:
 ```bash
 cd frontend && npm test && npm run lint && npm run build
 ```
+
+GitHub runs the same checks on every push, and weekly looks for known flaws in the dependencies
+(`.github/workflows/checks.yml`).
 
 ### Integration tests
 

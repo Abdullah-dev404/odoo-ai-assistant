@@ -72,6 +72,11 @@ class WebSettings(AiSettings, DatabaseSettings):
     """The web backend: AI and chat history, but no Odoo credentials."""
 
     session_hours: int = Field(default=12, ge=1, le=720)
+    # Host names in the address of the app, comma-separated (DNS rebinding protection).
+    web_allowed_hosts: str = "127.0.0.1,localhost"
+    # Per user. Each question is billed by the AI provider.
+    questions_per_minute: int = Field(default=10, ge=1)
+    questions_per_day: int = Field(default=200, ge=1)
 
 
 class OdooSettings(AppSettings):
