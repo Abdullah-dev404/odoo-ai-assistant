@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator
@@ -6,12 +7,12 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.sse import EventSourceResponse
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from app.ai.messages import AssistantMessage, Message, UserMessage
 from app.ai.provider import AiError
-from app.api.dependencies import ConversationDep, ServicesDep, UserDep, find_conversation
+from app.api.dependencies import ConversationDep, Services, ServicesDep, UserDep, find_conversation
 from app.chat.engine import AnswerEvent, TextEvent, ToolFinishedEvent, ToolStartedEvent
 from app.db.models import Conversation
 
@@ -60,6 +61,11 @@ class ErrorEvent(BaseModel):
     type: Literal["error"] = "error"
     code: str
     message: str
+
+
+PING_SECONDS = 15  # keeps proxies from closing a quiet connection
+
+StreamEvent = TextEvent | ToolStartedEvent | ToolFinishedEvent | DoneEvent | ErrorEvent
 
 
 def _view(message: Message) -> MessageView:
@@ -127,31 +133,75 @@ async def _open_conversation(
         services.busy.discard(conversation.id)
 
 
-@router.post("/chat", response_class=EventSourceResponse)
-async def chat(
+async def _produce(
     question: Question,
-    user: UserDep,
-    services: ServicesDep,
-    conversation: Annotated[Conversation | None, Depends(_open_conversation)],
-) -> AsyncIterator[TextEvent | ToolStartedEvent | ToolFinishedEvent | DoneEvent | ErrorEvent]:
-    """Answer one question as server-sent events. The last event is `done` or `error`.
-
-    A turn is saved only when it is complete, so after an error the question can be sent again.
-    """
+    user_id: int,
+    services: Services,
+    conversation: Conversation | None,
+    queue: asyncio.Queue[StreamEvent],
+) -> None:
+    """Put every event of one turn in the queue. The last one is `done` or `error`."""
     try:
         history = await services.history.messages(conversation) if conversation else []
         async with aclosing(services.engine.ask(history, question.message)) as events:
             async for event in events:
                 if not isinstance(event, AnswerEvent):
-                    yield event
+                    queue.put_nowait(event)
                     continue
-                saved = await services.history.save_turn(user.id, conversation, event.messages)
-                yield DoneEvent(
-                    conversation=ConversationInfo.model_validate(saved),
-                    unsupported_figures=event.unsupported_figures,
+                saved = await services.history.save_turn(user_id, conversation, event.messages)
+                queue.put_nowait(
+                    DoneEvent(
+                        conversation=ConversationInfo.model_validate(saved),
+                        unsupported_figures=event.unsupported_figures,
+                    )
                 )
     except AiError as exc:
-        yield ErrorEvent(code=exc.code, message=exc.user_message)
+        queue.put_nowait(ErrorEvent(code=exc.code, message=exc.user_message))
     except Exception:
         logger.exception("Chat request failed")
-        yield ErrorEvent(code="internal", message="Something went wrong. Please try again.")
+        message = "Something went wrong. Please try again."
+        queue.put_nowait(ErrorEvent(code="internal", message=message))
+
+
+async def _start_turn(
+    question: Question,
+    user: UserDep,
+    services: ServicesDep,
+    conversation: Annotated[Conversation | None, Depends(_open_conversation)],
+) -> AsyncIterator[asyncio.Queue[StreamEvent]]:
+    """Answer in a task of its own, which ends with the request.
+
+    The MCP connection must be closed by the task that opened it. A streaming response cannot
+    promise that when the client disconnects in the middle.
+    """
+    queue: asyncio.Queue[StreamEvent] = asyncio.Queue()
+    task = asyncio.create_task(_produce(question, user.id, services, conversation, queue))
+    try:
+        yield queue
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+async def _as_sse(turn: asyncio.Queue[StreamEvent]) -> AsyncIterator[str]:
+    while True:
+        try:
+            event = await asyncio.wait_for(turn.get(), PING_SECONDS)
+        except TimeoutError:
+            yield ": ping\n\n"
+            continue
+        yield f"data: {event.model_dump_json()}\n\n"
+        if isinstance(event, DoneEvent | ErrorEvent):
+            return
+
+
+@router.post("/chat")
+async def chat(
+    turn: Annotated[asyncio.Queue[StreamEvent], Depends(_start_turn)],
+) -> StreamingResponse:
+    """Answer one question as server-sent events. The last event is `done` or `error`.
+
+    A turn is saved only when it is complete, so after an error the question can be sent again.
+    """
+    headers = {"Cache-Control": "no-store", "X-Accel-Buffering": "no"}
+    return StreamingResponse(_as_sse(turn), media_type="text/event-stream", headers=headers)

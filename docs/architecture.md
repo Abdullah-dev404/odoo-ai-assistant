@@ -79,3 +79,15 @@ React UI --> FastAPI (login, roles, rate limits, history, audit log)
   HttpOnly and SameSite=Strict. A conversation is visible only to its owner.
 - **Chat history holds accounting data**, namely the tool results behind each answer. Protect
   `data/app.db` and its backups like the books themselves.
+
+## Web interface
+
+`frontend/` is React and TypeScript. It talks only to `/api` on its own origin: no outside fonts,
+scripts or images.
+
+- **Exact tables.** Results are drawn straight from the tool output by `ResultView.tsx`, next to the
+  AI's text. It follows the shape of the data, so a new tool needs no interface code. Amounts stay
+  decimal text and never become floating-point numbers.
+- **Untrusted text.** Odoo records can hold text written by others. HTML, links and images in
+  answers are therefore not rendered, so such text cannot make the browser contact another site.
+- **Failed or stopped answers** are removed from the screen, since a partial answer could mislead.

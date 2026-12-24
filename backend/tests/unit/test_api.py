@@ -1,12 +1,17 @@
 import asyncio
 import json
-from collections.abc import Iterator
+import logging
+import socket
+from collections.abc import AsyncGenerator, Iterator
 from pathlib import Path
 from typing import Any
 
+import httpx2
 import pytest
+import uvicorn
 from fastapi.testclient import TestClient
 
+from app.ai.messages import AssistantMessage
 from app.ai.provider import AiBusyError
 from app.config import WebSettings
 from app.main import create_app
@@ -135,6 +140,16 @@ def test_a_failed_turn_is_not_saved_and_can_be_repeated(
     assert [m["text"] for m in messages] == ["Hi", "Hello.", "More", "Better."]
 
 
+def test_a_slow_answer_keeps_the_connection_alive(
+    client: TestClient, ai: ScriptedProvider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    login(client)
+    monkeypatch.setattr("app.api.chat.PING_SECONDS", 0.001)
+    ai.steps = ["Hello."]
+    response = client.post("/api/chat", json={"message": "Hi"})
+    assert ": ping\n\n" in response.text and '"type":"done"' in response.text
+
+
 def test_one_answer_at_a_time_per_conversation(client: TestClient, ai: ScriptedProvider) -> None:
     login(client)
     ai.steps = ["Hello."]
@@ -176,3 +191,47 @@ def test_health_and_docs(client: TestClient, tmp_path: Path) -> None:
         asyncio.run(production.state.services.auth.create_user("prod", PASSWORD))
         response = live.post("/api/auth/login", json={"username": "prod", "password": PASSWORD})
         assert "secure" in response.headers["set-cookie"].lower()
+
+
+class EndlessProvider(ScriptedProvider):
+    def __init__(self) -> None:
+        super().__init__()
+        self.stopped = asyncio.Event()
+
+    async def respond(self, **_: Any) -> AsyncGenerator[str | AssistantMessage]:
+        try:
+            while True:
+                for _word in range(50):  # so that the client leaves while an event is being sent
+                    yield "word "
+                await asyncio.sleep(0.001)
+        finally:
+            self.stopped.set()
+
+
+async def test_stopping_an_answer_ends_it_cleanly_on_the_server(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Over a real connection: the test client cannot disconnect in the middle."""
+    ai = EndlessProvider()
+    app = create_app(web_settings(tmp_path), ai, connect_to(fake_odoo([])))
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        server = uvicorn.Server(uvicorn.Config(app, log_config=None))
+        running = asyncio.create_task(server.serve(sockets=[listener]))
+        while not server.started:  # noqa: ASYNC110
+            await asyncio.sleep(0.01)
+        services = app.state.services
+        await services.auth.create_user("amina", PASSWORD)
+        base = f"http://127.0.0.1:{listener.getsockname()[1]}"
+        async with httpx2.AsyncClient(base_url=base, trust_env=False) as http:
+            await http.post("/api/auth/login", json={"username": "amina", "password": PASSWORD})
+            async with http.stream("POST", "/api/chat", json={"message": "Hi"}) as response:
+                async for line in response.aiter_lines():
+                    if "word" in line:
+                        break
+            async with asyncio.timeout(5):
+                await ai.stopped.wait()
+            assert (await http.get("/api/conversations")).json() == []
+        server.should_exit = True
+        await running
+    assert [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR] == []

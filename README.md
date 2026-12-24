@@ -3,8 +3,8 @@
 A personal chatbot for Odoo Accounting. Target: Odoo 20 on Odoo Online, through the JSON-2 API.
 See [docs/architecture.md](docs/architecture.md) for the design.
 
-**Status:** Phases 1-6 of 10 are done: the assistant answers questions in the terminal and through
-its HTTP API. It only reads. The web interface follows in Phase 7. Until Phase 9 adds rate limits,
+**Status:** Phases 1-7 of 10 are done: the assistant answers questions in the browser. It only reads;
+creating and changing records follows in Phase 8. Until Phase 9 adds rate limits,
 keep the backend on your own machine (`127.0.0.1`).
 There is no chat interface yet, and nothing can write to Odoo.
 
@@ -77,11 +77,23 @@ The web backend has logins and saved conversations. Create a user before you log
 
 In development, http://127.0.0.1:8000/docs lists its endpoints.
 
+For the web interface you need Node 22 or later. With the MCP server and the web backend running:
+
+```bash
+cd frontend
+npm ci
+npm run dev                 # then open http://127.0.0.1:5173
+```
+
 ## 5. Test
 
 ```bash
 .venv/bin/pytest            # integration tests are skipped unless configured
 .venv/bin/ruff check . && .venv/bin/mypy app
+```
+
+```bash
+cd frontend && npm test && npm run lint && npm run build
 ```
 
 ### Integration tests
