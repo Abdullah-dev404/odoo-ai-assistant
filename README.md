@@ -6,7 +6,8 @@ See [docs/architecture.md](docs/architecture.md) for the design.
 It answers questions in the browser and, if you switch it on, makes changes that you confirm.
 
 - **On a server:** do step 1, then [Install on a server](#install-on-a-server).
-- **On your own computer, for development:** follow steps 1 to 6.
+- **To try it on your own computer:** do step 1, then [Try it on your computer](#try-it-on-your-computer).
+- **For development:** follow steps 1 to 6.
 
 ## 1. Prepare Odoo
 
@@ -164,6 +165,13 @@ docker run -d --name it-odoo --network odoo-it -p 127.0.0.1:18069:8069 -e HOST=i
 Create the user and keys as in step 1, export the `ODOO_TEST_*` variables listed in
 `.env.example`, and run `pytest` again. `test_live_operations.py` **writes** to that database: it
 creates and posts bills, payments and entries.
+
+## Try it on your computer
+
+You need Docker (Docker Desktop on Windows or Mac), and ports 80 and 443 must be free. Follow
+[Install on a server](#install-on-a-server) with `SITE_DOMAIN=localhost` in `.env`, then open
+https://localhost. The browser warns about the certificate, because it is made on your computer and
+not by a public authority; for this address you can continue. To stop, run `docker compose stop`.
 
 ## Install on a server
 
