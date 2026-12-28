@@ -47,10 +47,11 @@ class McpClientSettings(AppSettings):
 class AiSettings(McpClientSettings):
     """Which AI answers. Accounting data needed for an answer is sent to this provider."""
 
-    ai_provider: Literal["claude", "openai"] = "claude"
+    ai_provider: Literal["claude", "claude_pro", "openai"] = "claude"
     anthropic_api_key: SecretStr | None = None
     claude_model: str = "claude-opus-5-6"
     claude_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
+    claude_pro_model: str | None = None  # empty: the default model of your plan
     openai_api_key: SecretStr | None = None
     openai_model: str | None = None  # no default: choose one your OpenAI account offers
 
@@ -58,6 +59,11 @@ class AiSettings(McpClientSettings):
     def _provider_is_configured(self) -> Self:
         if self.ai_provider == "claude" and not self.anthropic_api_key:
             raise ValueError("ANTHROPIC_API_KEY is required when AI_PROVIDER=claude")
+        if self.ai_provider == "claude_pro" and self.app_env == "production":
+            raise ValueError(
+                "AI_PROVIDER=claude_pro is only for one person on their own computer. "
+                "In production set AI_PROVIDER=claude and ANTHROPIC_API_KEY"
+            )
         if self.ai_provider == "openai" and not (self.openai_api_key and self.openai_model):
             raise ValueError("OPENAI_API_KEY and OPENAI_MODEL are required for AI_PROVIDER=openai")
         return self

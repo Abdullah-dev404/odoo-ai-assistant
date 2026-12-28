@@ -26,6 +26,7 @@ def _isolated_environment(monkeypatch: pytest.MonkeyPatch) -> None:
         "LOG_LEVEL",
         "MCP_SERVICE_TOKEN",
         "AI_PROVIDER",
+        "CLAUDE_PRO_MODEL",
         "ANTHROPIC_API_KEY",
         "OPENAI_API_KEY",
         "OPENAI_MODEL",

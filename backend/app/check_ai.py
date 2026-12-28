@@ -1,8 +1,8 @@
 """Check that the AI picks the right tools and figures: python -m app.check_ai
 
 Asks real questions through the configured AI and MCP server. It changes nothing: a change it
-prepares can never be confirmed. Each run is billed by the AI provider, and the answers'
-accounting data is sent to that provider.
+prepares can never be confirmed. Each run is billed by the AI provider, or counts towards your
+plan, and the accounting data in the answers is sent to that provider.
 """
 
 import asyncio

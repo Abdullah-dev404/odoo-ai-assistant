@@ -72,6 +72,11 @@ React UI --> FastAPI (login, roles, rate limits, history, audit log)
 - **Provider independence.** `app/ai/provider.py` is the only interface the app knows. Each reply is
   stored both neutrally and exactly as the provider sent it: Claude and OpenAI require their own
   replies back unchanged, and another provider can continue from the neutral form.
+- **Your own Claude plan** (`app/ai/claude_pro.py`, development only). The Claude Agent SDK runs
+  Claude Code, which normally runs tools itself. Here it has no tools of its own, and every request
+  for an Odoo tool is handed to the chat engine, which decides and returns the result. Earlier
+  messages are sent again as text with each question, because Claude Code saves nothing. If it
+  would use an API key instead of the plan, nothing is asked.
 - **Fixed instructions.** The system prompt has no date or user data in it. That keeps prompt caching
   working and lets saved conversations continue.
 - **Claude fallback.** If a Claude safety check declines a request, Anthropic may answer it with

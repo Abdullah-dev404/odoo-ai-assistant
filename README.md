@@ -59,9 +59,26 @@ In a second terminal, call it as the chatbot will:
 
 ## 4. Ask questions
 
-Set `ANTHROPIC_API_KEY` in `.env` (or `AI_PROVIDER=openai` with `OPENAI_API_KEY` and
-`OPENAI_MODEL`). The accounting data needed for an answer is sent to that provider, which bills each
-question. With the MCP server from step 3 running:
+Choose the AI in `.env`. The accounting data needed for an answer is sent to that provider.
+
+| `AI_PROVIDER` | Needs | For |
+|---|---|---|
+| `claude` | `ANTHROPIC_API_KEY`; each question is billed | production, or several users |
+| `claude_pro` | your Claude Pro or Max plan; uses its limits | only you, on your own computer |
+| `openai` | `OPENAI_API_KEY` and `OPENAI_MODEL`; each question is billed | production, or several users |
+
+For `claude_pro`, log in once. The login stays in your home folder; the app never sees it.
+
+```bash
+.venv/bin/python -m app.claude_login
+```
+
+`claude_pro` refuses to start with `APP_ENV=production`, which includes Docker: Anthropic allows a
+plan to be used only by its owner
+([terms](https://code.claude.com/docs/en/legal-and-compliance)). Do not give other people a login
+while you use it.
+
+With the MCP server from step 3 running:
 
 ```bash
 .venv/bin/python -m app.try_chat                            # chat in the terminal

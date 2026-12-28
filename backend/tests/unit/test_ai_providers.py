@@ -103,7 +103,8 @@ def openai_stream(output: list[dict[str, Any]], status: str = "completed", **ext
 async def respond(
     provider: AiProvider, messages: Sequence[Message] = (QUESTION,)
 ) -> tuple[str, AssistantMessage]:
-    parts = [p async for p in provider.respond(system="S", tools=[TOOL], messages=messages)]
+    async with provider.session() as ai:
+        parts = [p async for p in ai.respond(system="S", tools=[TOOL], messages=messages)]
     reply = parts.pop()
     assert isinstance(reply, AssistantMessage)
     return "".join(str(p) for p in parts), reply

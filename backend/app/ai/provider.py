@@ -1,6 +1,8 @@
 """What every AI provider must offer, and the errors it may raise."""
 
+from abc import ABC, abstractmethod
 from collections.abc import AsyncGenerator, Sequence
+from contextlib import AbstractAsyncContextManager, nullcontext
 from typing import Protocol
 
 from app.ai.messages import AssistantMessage, Message, ToolSpec
@@ -40,11 +42,29 @@ class AiTooLongError(AiError):
     user_message = "This is too long for one answer. Narrow the question or start a new chat."
 
 
-class AiProvider(Protocol):
+class AiSession(Protocol):
     def respond(
         self, *, system: str, tools: Sequence[ToolSpec], messages: Sequence[Message]
     ) -> AsyncGenerator[str | AssistantMessage]:
         """Yield pieces of text as they arrive, then the complete reply once, last."""
         ...
 
+
+class AiProvider(Protocol):
+    def session(self) -> AbstractAsyncContextManager[AiSession]:
+        """Open for one question. It may take several replies, with tool results in between."""
+        ...
+
     async def close(self) -> None: ...
+
+
+class StatelessProvider(ABC):
+    """For services that get the whole conversation with every request."""
+
+    @abstractmethod
+    def respond(
+        self, *, system: str, tools: Sequence[ToolSpec], messages: Sequence[Message]
+    ) -> AsyncGenerator[str | AssistantMessage]: ...
+
+    def session(self) -> AbstractAsyncContextManager[AiSession]:
+        return nullcontext(self)

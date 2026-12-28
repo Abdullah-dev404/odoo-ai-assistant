@@ -20,6 +20,15 @@ def create_provider(settings: AiSettings) -> AiProvider:
             ),
             settings.openai_model,
         )
+    if settings.ai_provider == "claude_pro":
+        try:
+            # Large and only for development, so it is not installed in production.
+            from app.ai.claude_pro import ClaudePlanProvider
+        except ImportError as exc:
+            raise ValueError(
+                "AI_PROVIDER=claude_pro needs: pip install -r requirements-dev.txt"
+            ) from exc
+        return ClaudePlanProvider(settings.claude_pro_model, settings.claude_effort)
     if not settings.anthropic_api_key:
         raise ValueError("No AI provider is configured")
     return ClaudeProvider(

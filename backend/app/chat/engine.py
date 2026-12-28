@@ -23,7 +23,7 @@ from app.ai.messages import (
     UserMessage,
 )
 from app.ai.prompt import SYSTEM_PROMPT
-from app.ai.provider import AiError, AiProvider
+from app.ai.provider import AiError, AiProvider, AiSession
 from app.schemas.operations import PreparedOperation
 
 logger = logging.getLogger(__name__)
@@ -102,8 +102,10 @@ class ChatEngine:
         `allowed_changes` names the changes that this user may prepare.
         """
         try:
-            async with self._connect() as client:
-                async for event in self._turn(client, history, question, changes, allowed_changes):
+            async with self._connect() as client, self._provider.session() as ai:
+                async for event in self._turn(
+                    client, ai, history, question, changes, allowed_changes
+                ):
                     yield event
         except AiError:
             raise
@@ -120,6 +122,7 @@ class ChatEngine:
     async def _turn(
         self,
         client: Client,
+        ai: AiSession,
         history: Sequence[Message],
         question: str,
         changes: Sequence[Any],
@@ -151,7 +154,7 @@ class ChatEngine:
 
         for _ in range(MAX_ROUNDS):
             reply: AssistantMessage | None = None
-            async for part in self._provider.respond(
+            async for part in ai.respond(
                 system=SYSTEM_PROMPT, tools=specs, messages=[*history, *new]
             ):
                 if isinstance(part, str):

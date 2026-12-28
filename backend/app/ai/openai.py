@@ -15,6 +15,7 @@ from app.ai.provider import (
     AiRefusedError,
     AiTooLongError,
     AiUnavailableError,
+    StatelessProvider,
 )
 
 logger = logging.getLogger(__name__)
@@ -53,7 +54,7 @@ def _to_native(message: Message) -> list[dict[str, Any]]:
     return items
 
 
-class OpenAiProvider:
+class OpenAiProvider(StatelessProvider):
     def __init__(self, client: openai.AsyncOpenAI, model: str) -> None:
         self._client = client
         self._model = model

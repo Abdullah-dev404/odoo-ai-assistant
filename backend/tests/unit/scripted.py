@@ -7,7 +7,7 @@ from typing import Any
 from mcp.client import Client
 
 from app.ai.messages import AssistantMessage, Message, ToolCall, ToolSpec
-from app.ai.provider import AiError
+from app.ai.provider import AiError, StatelessProvider
 from app.chat.engine import Connect
 from app.mcp.server import build_server
 from app.services.odoo_client import OdooClient
@@ -16,7 +16,7 @@ from app.services.operations.service import OperationService
 Step = str | AiError | list[tuple[str, dict[str, Any]]]
 
 
-class ScriptedProvider:
+class ScriptedProvider(StatelessProvider):
     """Each step is an answer, an error, or a list of (tool, arguments) to call."""
 
     def __init__(self, *steps: Step) -> None:
